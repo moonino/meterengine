@@ -1,0 +1,75 @@
+# 전환 전후를 같은 조건에서 재는 로컬 측정 환경. 개발용 루트 compose와 볼륨, 포트를 나눠 개발 DB를 건드리지 않는다.
+name: meterengine-baseline
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: meterengine
+      POSTGRES_USER: meterengine
+      POSTGRES_PASSWORD: meterengine
+    # 이미지 기본값 128MB는 메모리 한도의 3%라 관리형 DB의 기본 비율(25%)에 맞춘다
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "effective_cache_size=2GB"]
+    cpus: 2
+    mem_limit: 4g
+    # 병렬 집계가 쓰는 공유 메모리. Docker 기본값 64MB로는 큰 집계가 실패한다
+    shm_size: 1g
+    ports:
+      - "15432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U meterengine -d meterengine"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:4.3.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    cpus: 2
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  backend:
+    build: ../../backend
+    environment:
+      # 로컬 시드(데모 도입사, 과금 미터, 단가, 키)를 넣으려고 local 프로파일로 띄운다
+      SPRING_PROFILES_ACTIVE: local
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/meterengine
+      SPRING_DATASOURCE_USERNAME: meterengine
+      SPRING_DATASOURCE_PASSWORD: meterengine
+      EVENT_WRITE_PATH: kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CREATE_TOPICS: "true"
+      METERENGINE_EVENT_KAFKA_REPLICAS: 1
+      # 테스트 키의 분당 한도가 부하와 측정을 막지 않게 올린다
+      API_KEY_TEST_RATE_LIMIT_PER_MINUTE: 6000000
+      # 메모리 한도와 힙 비율은 팀 측정 환경(test-storage)과 같다
+      JAVA_TOOL_OPTIONS: -XX:+UseG1GC -XX:MaxRAMPercentage=50
+    cpus: 2
+    mem_limit: 768m
+    ports:
+      - "18080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

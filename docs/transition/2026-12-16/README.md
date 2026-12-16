@@ -257,3 +257,164 @@ kind의 노드는 그대로 두면 노트북의 자원을 구분 없이 함께 �
 - **Java가 뜨는 시간.** 노드를 자른 뒤 길어진 것을 끊김과 교체 시간으로 보았을 뿐, 뜨는 시간 자체를 따로 재지 않았다.
 - **조회 속도.** 1일 차의 기준선은 Compose에서 잰 값이다. 클러스터에서는 3일 차에 다시 잰다.
 
+## 5. 세부 문제: PR 단위와 커밋 단위
+
+![2일 차의 PR이 포크의 transition 브랜치에 들어가는 순서](figures/day2-pull-requests.png)
+
+*[그림 4] 2일 차의 PR이 포크의 transition 브랜치에 들어가는 순서*
+
+> PR 1부터 6까지는 수행자의 승인을 받아 올리고 리베이스로 합쳤다(포크 6번부터 11번). PR 7과 8은 이 보고서다. PR마다 더한 줄이 300줄 아래다. 클러스터와 저장소는 한 PR로 묶으면 300줄을 넘어 둘로 나눴다.
+
+### PR 1(포크 6번). `chore: 배포 중 끊김을 재는 상시 부하를 더한다`
+
+**브랜치** `chore/steady-load`, **크기** 236줄<br>**푸는 문제** 새 판을 올릴 때 요청이 얼마나 끊기는지 잰 값이 없다.
+
+**커밋 1-1** `chore: 수집과 조회를 정한 속도로 보내는 상시 부하를 더한다`<br>파일: `measurements/steady-load/`의 `k6/steady-load.js`(114줄), `scripts/steady-load.sh`, `README.md`
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 서버가 멈추면 부하 발생기도 응답을 기다리느라 덜 보낸다. 끊김이 실제보다 작게 세어진다 | 보내는 사람 수를 고정한다(닫힌 모형). 보내는 속도를 고정한다(열린 모형, constant-arrival-rate) | 속도를 고정한다. 수집 초당 100건, 조회 초당 5건 | 서버가 멈춘 약 10.4초 동안 수집 1,040건이 실패로 세어졌다. 초당 100건과 맞는다. 보내지 못한 요청 0 |
+| 답이 없는 요청이 오래 매달리면 끊긴 구간의 끝이 흐려진다 | k6 기본값 60초를 둔다. 짧게 줄인다 | 5초를 기다린 뒤 실패로 센다 | 실패 구간(10.4\~11.1초)이 컨테이너를 새로 띄우는 데 걸린 시간(11\~12초)과 비슷했다 |
+| 끊긴 구간을 어떻게 남길 것인가 | 초마다 기록한다. 실패가 난 시각의 처음과 끝만 남긴다 | 처음과 끝만 남긴다 | 결과에 "실패 구간 34.0초\~44.4초"로 나왔다 |
+| 팀 k6 라이브러리의 기본 주소가 팀 측정 환경이다 | 기본 주소를 바꾼다. 주소가 없으면 멈춘다 | 1일 차와 같이 주소 없이는 멈춘다 | 주소 없이 돌려 오류로 멈추는 것을 확인했다 |
+
+**커밋 1-2** `chore: Compose에서 배포 중 끊김을 재는 스크립트를 더한다`<br>파일: `measurements/rolling-update/`의 `scripts/recreate-under-load.sh`(29줄), `README.md`(Compose에서 재기, 결과)
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 지금 구성의 배포를 무엇으로 흉내 낼 것인가 | 컨테이너를 다시 시작한다(restart). 컨테이너를 새로 만든다(recreate) | 새로 만든다. 새 이미지를 올릴 때 일어나는 일과 같다 | 세 번 쟀다. 10.4, 10.4, 11.1초 끊김 |
+| 측정이 1일 차의 기준선 데이터(1,000만 건)를 건드릴 수 있다 | 같은 Compose 프로젝트에서 잰다. 프로젝트 이름을 따로 준다 | 따로 준다(meterengine-restart) | 측정 뒤 기준선 볼륨이 그대로 있는 것을 확인했다 |
+
+### PR 2, 3(포크 7번, 8번). `feat: 노트북의 kind 클러스터를 더한다 / feat: PostgreSQL과 Kafka를 StatefulSet으로 올린다`
+
+**브랜치** `feat/kind-cluster, feat/cluster-stores`, **크기** 142줄과 165줄<br>**푸는 문제** AWS 없이 Kubernetes를 띄울 곳과, 그 안에 데이터를 둘 곳이 없다.
+
+**커밋 2-1** `feat: 노트북의 kind 클러스터를 더한다`<br>파일: `deploy/kubernetes/`의 `kind/cluster.yaml`, `scripts/create-cluster.sh`(36줄), `scripts/env.sh`, `scripts/up.sh`, `scripts/down.sh`, `.gitignore`, `README.md`
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 셸의 KUBECONFIG가 멘토의 실습 클러스터를 가리킨다. 그대로면 kind가 그 파일을 고치고 명령이 실습 클러스터로 갈 수 있다 | 명령마다 대상을 적는다. 전용 접속 파일을 쓴다 | 전용 파일을 쓰고 스크립트가 모두 그 파일을 잡는다. 파일은 저장소에 넣지 않는다 | 만든 뒤 실습용 파일에 kind 항목이 0건이었다 |
+| 노드를 몇 개, 얼마만 한 크기로 둘 것인가 | 자르지 않은 worker 2대. Docker 그대로에 worker 2대(각 3 vCPU, 6.5GB). Docker 24GB에 worker 3대(각 2 vCPU, 6GB) | worker 3대, 각 2 vCPU와 6GB(수행자 선택). 처음에는 자르지 않은 2대로 올렸다가 같은 날 바꿨다 | worker 셋의 파드 몫이 CPU 2, 메모리 5.5Gi로 나왔다 |
+| kind의 노드는 노트북 전체를 자기 용량으로 안다 | kubelet 예약으로 파드 몫을 줄인다. 노드 컨테이너에 한도를 건다 | 둘 다 쓴다. 예약은 스케줄러와 파드의 메모리 합을, 한도는 CPU를 막는다 | 시험용 클러스터에서 예약만으로는 CPU가 막히지 않았고, 한도를 걸자 바쁜 프로세스 여섯이 CPU 200%에서 멈췄다 |
+| 예약할 양이 Docker의 크기에 따라 달라진다 | YAML에 숫자를 적는다. 만들 때 Docker의 크기를 읽어 계산한다 | 스크립트가 계산해 YAML의 자리에 채운다. Docker 메모리가 모자라면 멈춘다 | Docker 16GB에서 실행하자 "메모리가 모자란다"로 멈췄다 |
+| 입구를 노트북에서 어떻게 여는가 | 포트 포워딩. NodePort와 kind의 포트 연결. cloud-provider-kind | NodePort 30080을 노트북의 28080으로 연다. 포트 포워딩은 파드 하나에 붙어 교체 때 끊긴다 | 28080으로 보낸 조회가 200 |
+
+**커밋 3-1** `feat: PostgreSQL과 Kafka를 StatefulSet으로 올린다`<br>파일: `infra/namespace.yaml`, `infra/postgres.yaml`(77줄), `infra/kafka.yaml`(66줄), `scripts/up.sh`, `README.md`
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 파드가 지워져도 데이터가 남아야 한다 | Deployment. StatefulSet과 볼륨. 오퍼레이터 | StatefulSet과 볼륨 20Gi | 볼륨 둘이 붙었다(Bound). 파드를 지운 뒤 데이터가 남는지는 확인하지 않았다 |
+| Kafka는 자기 주소를 클라이언트에게 알려 준다. 파드 주소는 바뀐다 | Service 주소를 알린다. 파드의 고정 이름을 알린다 | 헤드리스 Service와 파드의 고정 이름(kafka-0.kafka) | 토픽이 만들어지고 이벤트가 저장됐다 |
+| 자원 한도를 얼마로 둘 것인가 | 한도 없이. 1일 차와 같게 | 1일 차와 같게(PostgreSQL CPU 2와 4Gi, Kafka CPU 2와 2Gi). 공유 버퍼 1GB, 공유 메모리 1Gi도 같다 | 평상시 PostgreSQL 235MB, Kafka 1,016MB |
+| 비밀번호를 YAML에 적어도 되는가 | Secret을 따로 만든다. 로컬 전용 값을 적는다 | 노트북 전용 값을 Secret으로 적고 그렇게 밝혀 둔다 | 문서 항목이라 실행 검증은 없다 |
+
+### PR 4(포크 9번). `feat: backend를 역할별로 올리는 헬름 차트를 더한다`
+
+**브랜치** `feat/role-deployments`, **크기** 196줄<br>**푸는 문제** backend 하나가 모든 일을 맡아, 바꾸는 동안 대신 받을 곳이 없다.
+
+**커밋 4-1** `feat: 역할별 Deployment와 Service의 헬름 차트를 더한다`<br>파일: `chart/Chart.yaml`, `chart/values.yaml`, `chart/templates/deployment.yaml`(93줄), `chart/templates/service.yaml`
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 역할 셋의 설정이 이름과 수만 다르다 | 파일을 셋 둔다. 틀 하나에 반복문을 쓴다 | 틀 하나. 역할과 파드 수는 values에 둔다 | 차트가 Deployment 셋과 Service 둘을 냈다 |
+| api 파드가 둘이면 예약 작업이 두 번 돌 수 있다 | api를 하나만 둔다. 코드가 막는지 확인한다 | 둘을 둔다. 실행 기록 표의 유일 조건이 같은 회차를 한 번만 통과시킨다 | 코드와 마이그레이션을 읽어 확인했다. 실행은 관찰하지 않았다 |
+| 새 파드가 뜨기 전에 요청을 받고, 옛 파드가 요청을 받는 중에 꺼진다 | 재생성. 롤링 업데이트만. 롤링 업데이트에 준비 확인과 종료 전 대기 | maxSurge 1, maxUnavailable 0, 프로브 셋, 종료 전 대기 5초, 종료 유예 45초 | PR 6의 측정. 둘 다 넣으면 실패 0건 |
+| 같은 역할의 파드가 한 노드에 몰리면 그 노드가 죽을 때 역할 전체가 멈춘다 | 두지 않는다. 권고로 나눈다(ScheduleAnyway). 강제로 나눈다(DoNotSchedule) | 강제로 나눈다. 처음에는 권고였는데 노드를 자른 뒤 다섯이 한 대에 몰렸다 | api와 ingest가 worker 둘에 하나씩 떴고 그 설정의 교체에서 실패 0건 |
+| JVM은 힙보다 메모리를 더 쓴다 | 힙을 한도와 같게. 한도의 50\~75% | 메모리 요청과 한도 768Mi, 힙은 한도의 50% | 파드당 507\~583MB를 썼다. 한도로 죽은 파드는 없었다 |
+| 헬름이 6000000을 6e+06으로 바꿔 backend가 뜨지 못했다 | 값을 줄인다. 문자열로 적는다 | 문자열로 적고 까닭을 주석으로 남긴다 | 다섯 파드가 모두 떴다 |
+| 여러 파드가 한꺼번에 뜨면서 DB 마이그레이션과 토픽 생성을 함께 한다 | 초기화만 하는 작업을 따로 둔다. 그대로 둔다 | 그대로 둔다 | 빈 DB에서 다섯 파드가 한꺼번에 떴고 다시 시작한 파드가 없었다(한 번 확인) |
+
+**커밋 4-2** `feat: 태그가 가리키는 커밋으로 이미지를 만들어 노드에 싣는다`<br>파일: `scripts/build-image.sh`(12줄), `scripts/up.sh`, `README.md`(새 판 올리기)
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| kind의 노드는 노트북에 있는 이미지를 보지 못한다 | 레지스트리를 띄운다. kind가 노드에 실어 준다 | kind load로 싣는다 | 파드가 이미지를 내려받지 않고 떴다 |
+| 작업 중인 파일로 만든 이미지에 커밋 이름을 붙이면 태그와 내용이 어긋난다 | 작업 폴더로 만든다. 태그가 가리키는 커밋의 내용으로 만든다 | git archive로 그 커밋의 backend만 꺼내 만든다 | 클러스터를 처음부터 다시 띄울 때 이 방법으로 만든 이미지로 다섯 파드가 떴다 |
+
+### PR 5(포크 10번). `feat: Gateway API와 Traefik으로 입구를 더한다`
+
+**브랜치** `feat/gateway`, **크기** 66줄<br>**푸는 문제** 밖에서 온 요청을 역할에 맞는 파드로 보낼 곳이 없다.
+
+**커밋 5-1** `feat: 수집은 ingest로, 나머지는 api로 보내는 입구를 더한다`<br>파일: `gateway/traefik-values.yaml`, `chart/templates/httproute.yaml`, `chart/values.yaml`, `scripts/up.sh`, `README.md`
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 수집 주소의 POST만 ingest로 보내야 한다. 같은 주소의 GET은 조회다 | 인그레스(주소로만 가른다). HTTPRoute(주소와 메서드로 가른다) | HTTPRoute. 두 주소는 정확히 일치, 메서드는 POST | POST 다섯 건을 ingest 파드만 처리했다 |
+| 주소 전체를 열면 /actuator가 밖에 드러난다 | 전체를 연다. /v1만 연다 | /v1만 연다 | /actuator/health, /actuator/prometheus, /가 모두 404 |
+| Traefik 3.8은 Gateway API 1.7 이상의 CRD를 요구한다 | Traefik의 CRD 차트(1.5.1). Gateway API 원본(1.7.0) | 원본을 적용하고 판을 스크립트에 고정한다 | Gateway가 준비됐다(PROGRAMMED True) |
+| 입구와 앱이 다른 네임스페이스에 있다 | 앱을 입구의 네임스페이스에 둔다. 입구가 다른 네임스페이스의 규칙을 받게 한다 | 받게 한다(from All) | HTTPRoute가 받아들여졌다(Accepted True) |
+
+### PR 6(포크 11번). `chore: 부하 중 교체를 설정을 넣었다 빼며 잰다`
+
+**브랜치** `chore/rollout-measurement`, **크기** 107줄<br>**푸는 문제** 끊김 없는 교체 설정이 실제로 끊김을 없애는지, 어느 설정이 무엇을 막는지 모른다.
+
+**커밋 6-1** `chore: 부하를 건 채 파드를 갈아 끼우며 실패를 세는 스크립트를 더한다`<br>파일: `measurements/rolling-update/scripts/rollout-under-load.sh`(58줄), `README.md`(클러스터에서 재기, 결과), `chart/`(프로브를 끄는 값, 교체용 값)
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 설정을 다 넣고만 재면 어느 설정이 무엇을 막았는지 모른다 | 다 넣은 것만 잰다. 넣었다 빼며 잰다 | 세 경우(없음, 준비 확인만, 둘 다)를 번갈아 세 번씩 | 1,439건, 189건, 0건(가운데값) |
+| 같은 이미지로 파드를 갈아 끼우려면 | kubectl rollout restart. 파드 틀의 값을 바꾼다 | 차트의 값(rolloutId)을 바꾼다. 3일 차의 배포 방식(값을 바꾸는 커밋)과 같다 | 값을 바꿀 때마다 파드가 전부 바뀌었다 |
+| 교체 때 나가는 옛 파드가 재려는 설정을 따라야 한다 | 바로 잰다. 재려는 설정으로 먼저 한 번 갈아 끼운다 | 먼저 한 번 갈아 끼운다 | "준비 확인만"의 값으로 낸 파드 틀에 준비 확인은 있고 종료 전 대기는 없었다 |
+| 준비 확인이 없으면 앱이 뜨기도 전에 부하가 시작된다 | 바로 시작한다. 정한 시간(40초)을 기다린다. 파드마다 앱이 답하는지 묻는다 | 앱이 모두 답할 때까지 묻는다. 처음에는 40초를 기다렸는데, 노드를 자른 뒤 한 번은 그 안에 앱이 뜨지 않아 요청이 한 건도 나가지 않았다 | 고친 뒤 다시 잰 실행에서 부하 시작 뒤 교체 전 20초 동안 실패가 없었다 |
+
+### PR 7, 8. `docs: 2일 차 전환 보고서를 기록한다`
+
+**브랜치** `docs/transition-day2-report`, **크기** 약 265줄과 약 160줄<br>**푸는 문제** 2일 차의 결정과 근거, 측정이 저장소에 남아 있지 않다.
+
+**커밋 7-1** `docs: 2일 차 전환 보고서를 기록한다`<br>파일: `docs/transition/2026-12-16/`의 `README.md`, `figures/`, `report.pdf`, `docs/transition/README.md`(상태 표)
+
+| 세부 문제 | 해결 방안(견준 것) | 결정 | 검증 |
+| --- | --- | --- | --- |
+| 보고서가 약 420줄이라 PR 하나의 상한(300줄)을 넘는다 | 상한을 넘겨 올린다. 문서를 둘로 쪼갠다. 한 문서를 두 PR에 나눠 올린다 | 두 PR에 나눠 올린다. PR 7은 1장부터 4장과 그림, PR 8은 5장부터 끝까지 | 올릴 때 줄 수를 다시 센다 |
+| 결정의 근거가 어디서 왔는지 남겨야 한다 | 결정만 적는다. 후보마다 배운 것, 조사한 것, 판단을 나눠 적는다 | 나눠 적고 통용되는 용어를 붙인다 | 2장의 후보 표 여섯 |
+
+### 커밋에 들어가지 않는 문제
+
+| 문제 | 한 일 | 확인 |
+| --- | --- | --- |
+| 멘토의 실습 클러스터를 건드릴 위험 | 전용 접속 파일을 썼다. 실습 클러스터에는 명령을 보내지 않았고 실습용 파일은 고치지 않았다 | 실습용 파일에 kind 항목 0건 |
+| 1일 차 기준선 데이터(1,000만 건) | 측정용 Compose 프로젝트를 따로 띄우고 끝난 뒤 그 프로젝트만 지웠다 | 기준선 볼륨이 그대로 있다 |
+| 인터넷에서 받은 것 | PostgreSQL, Kafka, Traefik 이미지와 Traefik 차트, Gateway API CRD 1.7.0(공식 배포처) | 판을 스크립트에 고정했다 |
+| Docker 메모리 설정을 바꾼 것 | 수행자의 선택에 따라 16GB에서 24GB로 올렸다. Docker Desktop이 다시 시작하다 멈춰 `docker desktop restart`로 다시 띄웠다 | 1일 차 기준선 볼륨이 그대로 있다. 바꾸기 전의 설정 파일을 따로 두었다 |
+| 노드 크기를 3일 차로 미루자는 안 | 처음에는 2일 차 측정을 마친 뒤라 3일 차에 하자고 권했다. 수행자가 오늘 하고 2일 차 보고서에 쓰자고 정했다 | 같은 날 자르고 세 경우를 다시 쟀다 |
+| 포크에서 무엇을 보여 줄 것인가 | 수행자의 지시로 포크의 기본 브랜치를 transition으로 바꾸고, 팀 브랜치 여섯(main과 작업 브랜치 다섯)과 합쳐진 PR 브랜치 넷을 지웠다. develop은 비교 기준으로 남겼다 | 지운 팀 브랜치는 모두 팀 저장소와 같은 커밋이었다. 팀 저장소에는 아무것도 보내지 않았다 |
+| 기획서 | 입구와 설정 형식의 도구 이름을 기획서가 정해 두지 않아 고칠 곳이 없었다 | 기획서를 찾아 확인했다 |
+
+## 6. 다음
+
+- **3일 차에 정할 것**: 1일 차에서 넘어온 두 가지(전후 비교의 주 기준을 100만 건으로 두는 것, 저전력 모드를 끄고 다시 잴지). 수행자가 3일 차에 정하기로 했다.
+- **노드를 다시 나눈다(수행자 지시)**: 요청량으로 남는 자리가 worker별로 1.5, 2.0, 3.2Gi라 4Gi짜리 ClickHouse는 들어갈 노드가 없다. 수행자가 노드와 저장소를 팀이 AWS에서 쓴 인스턴스 기준으로 나누자고 했다. 팀의 운영 환경은 앱 서버 t4g.medium(2 vCPU, 4GiB), DB db.t4g.medium(2 vCPU, 4GiB), Kafka 브로커 kafka.t3.small(2 vCPU, 2GiB) 3대다. 3일 차의 첫 작업으로 하기로 했다. 노트북의 24GB 안에서 이 크기를 어떻게 맞출지와 ClickHouse의 크기는 정하지 않았다. 수행자가 메모리 16GB인 Windows 노트북을 함께 쓰는 안도 냈고, 이것도 정하지 않았다.
+- **3일 차**: Argo CD를 올려 Git의 변경으로 배포한다. 상시 부하를 건 채 실제로 이미지가 바뀌는 배포를 하고 실패 0건을 확인한다. 1일 차의 조회 기준선을 클러스터에서 다시 잰다.
+- **3일 차 끝의 점검**: 부하 중 배포가 실패 없이 되는가. 2일 차의 결과로는 된다. Argo CD를 거쳐도 되는지가 남았다.
+
+## 참고한 자료
+
+강민준 멘토 Kubernetes 실습 자료: 실습 11(프로브와 끊김 없는 교체), 실습 14(GitOps), 2회차 강의 정리
+
+Kubernetes 블로그, Ingress NGINX Retirement: https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/
+
+Kubernetes 블로그, Ingress NGINX statement: https://www.kubernetes.io/blog/2026/01/29/ingress-nginx-statement/
+
+Google Open Source 블로그, Transitioning away from Ingress NGINX: https://opensource.googleblog.com/2026/02/the-end-of-an-era-transitioning-away-from-ingress-nginx.html
+
+Kubernetes 블로그, Ingress2Gateway 1.0: https://kubernetes.io/blog/2026/03/20/ingress2gateway-1-0-release
+
+Kubernetes 블로그, Experimenting with Gateway API using kind: https://www.kubernetes.io/blog/2026/01/28/experimenting-gateway-api-with-kind/
+
+cloud-provider-kind: https://github.com/kubernetes-sigs/cloud-provider-kind
+
+kind 문서, Ingress: https://kind.sigs.k8s.io/docs/user/ingress/
+
+OneUptime, Argo CD Helm vs Kustomize: https://oneuptime.com/blog/post/2026-02-26-argocd-helm-vs-kustomize/view
+
+OneUptime, Argo CD repository structure: https://oneuptime.com/blog/post/2026-02-26-argocd-best-practices-repository-structure/view
+
+Akuity, GitOps best practices: https://akuity.io/blog/gitops-best-practices-whitepaper
+
+Strimzi 문서, Deploying: https://strimzi.io/docs/operators/1.2.0/deploying
+
+Thoughtworks, Shutdown services in Kubernetes: https://www.thoughtworks.com/en-gb/insights/blog/cloud/shutdown-services-kubernetes
+
+Alibaba Cloud ACK, zero-downtime rolling deployments: https://help.aliyun.com/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments
+
+Criteo, Importance of graceful shutdown in Kubernetes: https://dev.to/criteo_tech_community/importance-of-graceful-shutdown-in-kubernetes-2ikb

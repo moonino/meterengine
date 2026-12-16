@@ -21,7 +21,9 @@
 | --- | --- |
 | `compose.yml` | 측정 환경 정의 |
 | `k6/seed-events.js` | 이벤트를 여러 건 받기 API로 넣는다. 이벤트 모양은 `test-storage`의 것을 그대로 쓴다 |
+| `k6/read-latency.js` | 조회 API를 한 번에 하나씩 보내 응답 시간을 잰다 |
 | `scripts/seed.sh` | 이벤트를 넣고 컨슈머가 전부 저장할 때까지 기다린다 |
+| `scripts/measure-reads.sh` | 조회 응답 시간을 잰다 |
 | `scripts/target.sh` | 측정 대상의 주소와 키 |
 
 ## 팀 측정 환경과 다른 곳
@@ -58,6 +60,23 @@ measurements/local-baseline/scripts/seed.sh <실행 이름> <넣을 이벤트 �
 - 고객 100명(`k6-customer-001`부터)이 없으면 만든다.
 - 실행 이름이 같으면 `transaction_id`가 겹쳐 중복으로 버려진다. 실행마다 다른 이름을 준다.
 - 끝나면 `저장된 이벤트 수`가 나온다. DB의 이벤트 수가 넣은 만큼 늘지 않으면 실패로 끝난다.
+
+## 조회 재기
+
+```bash
+measurements/local-baseline/scripts/measure-reads.sh <실행 이름>
+```
+
+- 조회별 최소, 중앙값, p95, 최대와 실패 수가 나온다. 원본은 `k6/results/<실행 이름>-read-latency.json`에 남는다.
+- 재기 전에 조회마다 두 번씩 먼저 보내고 그 값은 버린다.
+
+| 환경변수 | 뜻 | 기본값 |
+| --- | --- | --- |
+| `READS` | 잴 조회. `usage`, `draft_invoices`, `usage_search`, `dashboard`, `events_page`를 쉼표로 잇는다 | `usage,draft_invoices` |
+| `REPEATS` | 조회마다 재는 횟수 | 20 |
+| `TIMEOUT_SECONDS` | 요청 하나를 기다리는 시간 | 300 |
+
+- backend는 DB 쿼리 하나를 30초까지만 기다린다. 그보다 오래 걸리는 조회는 실패로 센다.
 
 ## 지우기
 

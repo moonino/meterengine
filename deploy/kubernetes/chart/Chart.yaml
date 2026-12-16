@@ -1,0 +1,5 @@
+apiVersion: v2
+name: meterengine
+description: 같은 backend 이미지를 역할(api, ingest, consumer)만 달리해 띄운다
+type: application
+version: 0.1.0

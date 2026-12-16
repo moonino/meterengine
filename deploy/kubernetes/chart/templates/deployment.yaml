@@ -1,0 +1,87 @@
+{{- range $role, $settings := .Values.roles }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $role }}
+  labels:
+    app.kubernetes.io/name: meterengine
+    app.kubernetes.io/component: {{ $role }}
+spec:
+  replicas: {{ $settings.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # 새 파드가 준비된 뒤에야 옛 파드를 내린다
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: meterengine
+      app.kubernetes.io/component: {{ $role }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: meterengine
+        app.kubernetes.io/component: {{ $role }}
+    spec:
+      terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
+      # 같은 역할의 파드가 한 노드에 몰리면 그 노드가 죽을 때 역할 전체가 멈춘다. 권고로 두면 빈 노드로 몰린다.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          # 앱 파드가 뜨지 못하는 control-plane을 셈에서 뺀다
+          nodeTaintsPolicy: Honor
+          # 교체 중에는 새 판의 파드끼리만 센다
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: {{ $role }}
+      containers:
+        - name: backend
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - { name: METERENGINE_ROLE, value: {{ $role | quote }} }
+            # 로컬 시드(데모 도입사, 과금 미터, 단가, 키)를 넣으려고 local 프로파일로 띄운다
+            - { name: SPRING_PROFILES_ACTIVE, value: local }
+            - { name: SPRING_DATASOURCE_URL, value: {{ $.Values.database.url | quote }} }
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: username } }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: password } }
+            - { name: EVENT_WRITE_PATH, value: kafka }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: {{ $.Values.kafka.bootstrapServers | quote }} }
+            - { name: KAFKA_CREATE_TOPICS, value: "true" }
+            - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: "1" }
+            - { name: API_KEY_TEST_RATE_LIMIT_PER_MINUTE, value: {{ $.Values.apiKeyTestRateLimitPerMinute | quote }} }
+            - { name: JAVA_TOOL_OPTIONS, value: {{ $.Values.javaToolOptions | quote }} }
+          # Java가 다 뜰 때까지 아래 두 확인을 미룬다
+          startupProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 2
+            failureThreshold: 90
+          # 준비됐을 때만 Service의 명단에 들어간다
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          {{- if gt (int $.Values.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $.Values.preStopSleepSeconds }}
+          {{- end }}
+          resources:
+            {{- toYaml $.Values.resources | nindent 12 }}
+{{- end }}

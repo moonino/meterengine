@@ -24,6 +24,10 @@ spec:
       labels:
         app.kubernetes.io/name: meterengine
         app.kubernetes.io/component: {{ $role }}
+      {{- with $.Values.rolloutId }}
+      annotations:
+        meterengine/rollout-id: {{ . | quote }}
+      {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
       # 같은 역할의 파드가 한 노드에 몰리면 그 노드가 죽을 때 역할 전체가 멈춘다. 권고로 두면 빈 노드로 몰린다.
@@ -60,6 +64,7 @@ spec:
             - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: "1" }
             - { name: API_KEY_TEST_RATE_LIMIT_PER_MINUTE, value: {{ $.Values.apiKeyTestRateLimitPerMinute | quote }} }
             - { name: JAVA_TOOL_OPTIONS, value: {{ $.Values.javaToolOptions | quote }} }
+          {{- if $.Values.probes.enabled }}
           # Java가 다 뜰 때까지 아래 두 확인을 미룬다
           startupProbe:
             httpGet: { path: /actuator/health/readiness, port: http }
@@ -76,6 +81,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+          {{- end }}
           {{- if gt (int $.Values.preStopSleepSeconds) 0 }}
           lifecycle:
             preStop:

@@ -21,6 +21,9 @@ resources:
   limits: { cpu: "2", memory: 768Mi }
 javaToolOptions: -XX:+UseG1GC -XX:MaxRAMPercentage=50
 
+# 준비 확인(startup, readiness, liveness 프로브). 끄는 것은 끊김을 비교해 잴 때뿐이다
+probes:
+  enabled: true
 # 파드가 명단에서 빠졌다는 소식이 입구까지 퍼질 시간. 0이면 기다리지 않는다
 preStopSleepSeconds: 5
 # 종료 전 대기와 받던 요청을 끝내는 시간(Spring 기본 30초)을 더한 것보다 길어야 한다
@@ -38,3 +41,6 @@ apiKeyTestRateLimitPerMinute: "6000000"
 gateway:
   name: traefik-gateway
   namespace: traefik
+
+# 이미지가 같아도 파드를 새로 갈아 끼울 때 바꾸는 값. 끊김 측정이 쓴다
+rolloutId: ""

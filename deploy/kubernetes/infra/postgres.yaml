@@ -1,0 +1,77 @@
+# 노트북 전용 값이다. 운영 비밀값을 이렇게 두지 않는다.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres
+  namespace: meterengine
+stringData:
+  username: meterengine
+  password: meterengine
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: meterengine
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: meterengine
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18
+          # 이미지 기본값 128MB는 메모리 한도의 3%라 관리형 DB의 기본 비율(25%)에 맞춘다
+          args: ["-c", "shared_buffers=1GB", "-c", "effective_cache_size=2GB"]
+          env:
+            - name: POSTGRES_DB
+              value: meterengine
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: postgres, key: username } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: postgres, key: password } }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "meterengine", "-d", "meterengine"]
+            periodSeconds: 5
+          # 1일 차 Compose 측정 환경과 같은 한도다
+          resources:
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { cpu: "2", memory: 4Gi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: shared-memory
+              mountPath: /dev/shm
+      volumes:
+        # 병렬 집계가 쓰는 공유 메모리. 컨테이너 기본값 64MB로는 큰 집계가 실패한다
+        - name: shared-memory
+          emptyDir: { medium: Memory, sizeLimit: 1Gi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 20Gi

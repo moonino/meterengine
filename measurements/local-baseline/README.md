@@ -15,10 +15,14 @@
 | kafka | apache/kafka:4.3.1 | 2 | 2g | 없음 |
 
 - backend는 `local` 프로파일, 수집 경로 `kafka`, 역할 `all`로 뜬다. 한 프로세스가 수집, 컨슈머, 조회를 모두 맡는다.
+- 데이터는 `local` 프로파일의 시드(데모 도입사 테스트 환경의 과금 미터와 단가)에 k6가 만든 고객과 이벤트를 더한 것이다.
 
 | 경로 | 내용 |
 | --- | --- |
 | `compose.yml` | 측정 환경 정의 |
+| `k6/seed-events.js` | 이벤트를 여러 건 받기 API로 넣는다. 이벤트 모양은 `test-storage`의 것을 그대로 쓴다 |
+| `scripts/seed.sh` | 이벤트를 넣고 컨슈머가 전부 저장할 때까지 기다린다 |
+| `scripts/target.sh` | 측정 대상의 주소와 키 |
 
 ## 팀 측정 환경과 다른 곳
 
@@ -35,6 +39,7 @@
 ## 사전 준비
 
 - Docker Desktop. 메모리를 12GB 이상 준다.
+- k6.
 
 ## 띄우기
 
@@ -42,6 +47,17 @@
 docker compose -f measurements/local-baseline/compose.yml up -d --build
 curl -s http://localhost:18080/actuator/health
 ```
+
+## 이벤트 넣기
+
+```bash
+measurements/local-baseline/scripts/seed.sh <실행 이름> <넣을 이벤트 수>
+```
+
+- 넣을 이벤트 수는 100의 배수다. 이벤트는 이번 달 첫날(KST)부터 지금까지 고르게 퍼진다.
+- 고객 100명(`k6-customer-001`부터)이 없으면 만든다.
+- 실행 이름이 같으면 `transaction_id`가 겹쳐 중복으로 버려진다. 실행마다 다른 이름을 준다.
+- 끝나면 `저장된 이벤트 수`가 나온다. DB의 이벤트 수가 넣은 만큼 늘지 않으면 실패로 끝난다.
 
 ## 지우기
 

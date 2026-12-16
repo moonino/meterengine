@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# kind 클러스터를 만들고 저장소와 앱을 차례로 띄운다. 이미 있는 것은 두고 빠진 것만 채운다.
+# kind 클러스터를 만들고 저장소, 입구, 앱을 차례로 띄운다. 이미 있는 것은 두고 빠진 것만 채운다.
 set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
+GATEWAY_API_VERSION=v1.7.0
+TRAEFIK_CHART_VERSION=43.3.0
 WAIT=300s
 
 if ! kind get clusters | grep -qx "$CLUSTER_NAME"; then
@@ -14,8 +16,15 @@ kubectl apply -f "$KUBERNETES_HOME/infra/"
 kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout="$WAIT"
 kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout="$WAIT"
 
+# Traefik 3.8은 Gateway API 1.7 이상의 CRD를 요구한다. Traefik의 CRD 차트는 더 낮은 판을 담고 있어 원본을 쓴다.
+kubectl apply --server-side -f \
+  "https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API_VERSION/standard-install.yaml"
+helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
+  -n traefik --create-namespace -f "$KUBERNETES_HOME/gateway/traefik-values.yaml" --wait --timeout "$WAIT"
+
 "$KUBERNETES_HOME/scripts/build-image.sh"
 helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE"
 for role in api ingest consumer; do
   kubectl -n "$NAMESPACE" rollout status "deployment/$role" --timeout="$WAIT"
 done
+echo "입구 주소 http://localhost:28080"

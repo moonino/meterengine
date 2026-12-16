@@ -1,0 +1,19 @@
+# 입구는 Traefik이 맡고 규칙은 Gateway API(HTTPRoute)로 적는다. 인그레스는 쓰지 않는다.
+providers:
+  kubernetesGateway:
+    enabled: true
+  kubernetesIngress:
+    enabled: false
+gateway:
+  listeners:
+    web:
+      # 앱의 네임스페이스에 둔 HTTPRoute가 이 입구에 붙을 수 있게 한다
+      namespacePolicy:
+        from: All
+service:
+  spec:
+    type: NodePort
+ports:
+  web:
+    # kind 설정이 이 포트를 노트북의 28080으로 연다
+    nodePort: 30080

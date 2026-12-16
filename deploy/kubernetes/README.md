@@ -8,6 +8,12 @@
 
 ## 구성
 
+```
+노트북 --28080--> [Traefik (Gateway)] --POST /v1/events, /v1/event-batches--> [Service ingest] --> ingest 파드 2 --> Kafka
+                                       \--그 밖의 /v1--> [Service api] --> api 파드 2 <--> PostgreSQL
+                                                         consumer 파드 1: Kafka를 읽어 PostgreSQL에 저장한다
+```
+
 | 대상 | 종류 | 수 | 한도 | 맡는 일 |
 | --- | --- | --- | --- | --- |
 | ingest | Deployment | 2 | CPU 2, 메모리 768Mi | 수집 API. 이벤트를 받아 Kafka에 발행한다 |
@@ -15,12 +21,14 @@
 | consumer | Deployment | 1 | CPU 2, 메모리 768Mi | Kafka를 읽어 저장한다. Service가 없다 |
 | postgres | StatefulSet | 1 | CPU 2, 메모리 4Gi | 볼륨 20Gi |
 | kafka | StatefulSet | 1 | CPU 2, 메모리 2Gi | 브로커 1대, 복제 1, 볼륨 20Gi |
+| traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 
 - 노드는 control-plane 하나와 worker 셋이다. worker는 한 대가 2 vCPU, 메모리 6GB인 서버처럼 자른다. 파드가 쓸 수 있는 몫은 CPU 2, 메모리 5.5Gi다.
   - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
   - control-plane은 자르지 않는다. 앱 파드는 거기에 뜨지 않는다.
 - 같은 역할의 파드는 서로 다른 worker에 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
 - 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 메모리는 요청과 한도를 같게 둔다.
+- 입구의 규칙은 팀 AWS 환경의 로드 밸런서 규칙과 같다. 이벤트를 받는 두 주소의 POST만 ingest로 가고, 같은 주소의 조회와 나머지 `/v1`은 api로 간다. `/actuator`는 열지 않는다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -29,7 +37,8 @@
 | `kind/cluster.yaml` | 클러스터 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
 | `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 정한 크기로 자른다. 크기는 이 파일의 상수다 |
 | `infra/` | 네임스페이스, PostgreSQL, Kafka |
-| `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service |
+| `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
+| `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
 | `scripts/build-image.sh` | 차트의 `image.tag`가 가리키는 커밋으로 이미지를 만들어 노드에 싣는다 |
@@ -39,6 +48,7 @@
 
 - Docker(메모리 22GB 이상), kind, kubectl, helm. Docker 메모리가 모자라면 `create-cluster.sh`가 멈춘다.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
+- 처음 띄울 때 Gateway API의 CRD와 Traefik 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
 
 ## 띄우기
 
@@ -46,6 +56,7 @@
 deploy/kubernetes/scripts/up.sh
 ```
 
+- 끝나면 `http://localhost:28080`으로 요청을 받는다.
 - 이미 띄운 것은 그대로 두고 빠진 것만 채운다. 다시 실행해도 된다.
 
 ## 클러스터 보기
@@ -81,6 +92,5 @@ deploy/kubernetes/scripts/down.sh
 
 ## 아직 없는 것
 
-- 입구. 클러스터 밖에서 요청을 보낼 길이 없다.
 - Git의 변경을 보고 스스로 배포하는 것(Argo CD), 파드 자동 확장, TLS, 지표 수집.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

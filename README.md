@@ -1,5 +1,7 @@
 # MeterEngine
 
+> 이 저장소는 팀 프로젝트 MeterEngine([asm17-ms2/meterengine](https://github.com/asm17-ms2/meterengine))의 개인 포크입니다. 팀이 만든 시스템 위에서 이벤트 저장과 집계를 ClickHouse로, 배포를 Kubernetes로 옮기는 작업을 `transition` 브랜치에서 혼자 진행합니다. 날짜별 기록은 [전환 기록](docs/transition/README.md)에 있고, 팀이 만든 것에 이 포크가 더한 것은 [develop과 transition의 비교](https://github.com/moonino/meterengine/compare/develop...transition)에서 볼 수 있습니다.
+
 MeterEngine은 서비스 사용량을 고객별 월 청구액으로 계산하는 과금 플랫폼입니다. 예를 들어 AI 서비스가 고객별 토큰 사용량을 보내면, 등록한 단가에 따라 청구서를 발행하고 토스페이먼츠로 카드 결제를 요청할 수 있습니다.
 
 서비스에 연동하려면 [빠른 시작 가이드](https://docs.meterengine.com/quickstart)를 따라 테스트 환경에서 첫 사용량 이벤트를 보내 보세요. [OpenAB 예제](demo/llm-service/README.md)에서는 AI 서비스가 사용량을 보내고 고객에게 청구 내역을 보여 주는 코드를 볼 수 있습니다.

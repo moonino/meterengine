@@ -1,0 +1,20 @@
+# 이벤트를 받는 두 주소의 POST만 ingest로 보낸다. 같은 주소의 조회와 나머지 /v1은 api로 간다.
+# 팀 AWS 환경의 로드 밸런서 규칙과 같다. /actuator는 열지 않는다.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: meterengine
+spec:
+  parentRefs:
+    - name: {{ .Values.gateway.name }}
+      namespace: {{ .Values.gateway.namespace }}
+  rules:
+    - matches:
+        - { method: POST, path: { type: Exact, value: /v1/events } }
+        - { method: POST, path: { type: Exact, value: /v1/event-batches } }
+      backendRefs:
+        - { name: ingest, port: 80 }
+    - matches:
+        - path: { type: PathPrefix, value: /v1 }
+      backendRefs:
+        - { name: api, port: 80 }

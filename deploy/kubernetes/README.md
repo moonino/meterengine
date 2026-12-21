@@ -19,23 +19,40 @@
 | ingest | Deployment | 2 | CPU 2, 메모리 768Mi | 수집 API. 이벤트를 받아 Kafka에 발행한다 |
 | api | Deployment | 2 | CPU 2, 메모리 768Mi | 관리 API, 조회, 예약 작업 |
 | consumer | Deployment | 1 | CPU 2, 메모리 768Mi | Kafka를 읽어 저장한다. Service가 없다 |
-| postgres | StatefulSet | 1 | CPU 2, 메모리 4Gi | 볼륨 20Gi |
-| kafka | StatefulSet | 1 | CPU 2, 메모리 2Gi | 브로커 1대, 복제 1, 볼륨 20Gi |
+| postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
+| kafka | StatefulSet | 1 | CPU 2, 메모리 1280Mi | 브로커 1대, 복제 1, 볼륨 20Gi |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 
-- 노드는 control-plane 하나와 worker 셋이다. worker는 한 대가 2 vCPU, 메모리 6GB인 서버처럼 자른다. 파드가 쓸 수 있는 몫은 CPU 2, 메모리 5.5Gi다.
-  - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
-  - control-plane은 자르지 않는다. 앱 파드는 거기에 뜨지 않는다.
-- 같은 역할의 파드는 서로 다른 worker에 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
-- 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 메모리는 요청과 한도를 같게 둔다.
+- backend의 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 저장소의 한도는 제 노드에 들어가게 줄였다. 메모리는 요청과 한도를 같게 둔다.
+- 같은 역할의 파드는 앱 노드 두 대에 나뉘어 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
 - 입구의 규칙은 팀 AWS 환경의 로드 밸런서 규칙과 같다. 이벤트를 받는 두 주소의 POST만 ingest로 가고, 같은 주소의 조회와 나머지 `/v1`은 api로 간다. `/actuator`는 열지 않는다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
+## 노드
+
+worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크기는 팀의 AWS 운영 인스턴스를 따랐다.
+
+| 역할 | 대수 | 크기 | 파드 몫 | 본뜬 인스턴스 | 뜨는 것 |
+| --- | --- | --- | --- | --- | --- |
+| app | 2 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium | ingest, api, consumer, traefik |
+| db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
+| kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka. 지금은 한 대에만 뜬다 |
+| clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | 아직 비어 있다 |
+| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | 아직 비어 있다 |
+
+- kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
+- 노드마다 `meterengine/node` 라벨에 역할이 있다. app이 아닌 노드는 같은 키의 taint로 막아 제 역할의 파드만 받는다.
+- 팀의 PostgreSQL과 Kafka는 클러스터 밖의 관리형 서비스다. 여기서는 전용 노드에 둔 파드다.
+- 노드 한도의 합은 메모리 25GB, CPU 16개로 노트북(Docker 24GB, 10코어)보다 크다. 한도는 상한이고 평상시 사용은 6GB쯤이다.
+- control-plane은 자르지 않는다. 앱 파드는 거기에 뜨지 않는다.
+
+## 파일
+
 | 경로 | 내용 |
 | --- | --- |
-| `kind/cluster.yaml` | 클러스터 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
-| `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 정한 크기로 자른다. 크기는 이 파일의 상수다 |
+| `kind/cluster.yaml` | control-plane의 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
+| `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 역할마다 정한 수와 크기로 자른다. 수와 크기는 이 파일의 상수다 |
 | `infra/` | 네임스페이스, PostgreSQL, Kafka |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute |
@@ -46,7 +63,7 @@
 
 ## 사전 준비
 
-- Docker(메모리 22GB 이상), kind, kubectl, helm. Docker 메모리가 모자라면 `create-cluster.sh`가 멈춘다.
+- Docker(메모리 24GB), kind, kubectl, helm.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
 - 처음 띄울 때 Gateway API의 CRD와 Traefik 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
 

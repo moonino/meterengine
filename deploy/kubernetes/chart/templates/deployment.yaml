@@ -30,6 +30,8 @@ spec:
       {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
+      nodeSelector:
+        {{- toYaml $.Values.nodeSelector | nindent 8 }}
       # 같은 역할의 파드가 한 노드에 몰리면 그 노드가 죽을 때 역할 전체가 멈춘다. 권고로 두면 빈 노드로 몰린다.
       topologySpreadConstraints:
         - maxSkew: 1

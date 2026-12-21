@@ -36,6 +36,10 @@ spec:
       labels:
         app: postgres
     spec:
+      # DB 전용 노드에만 뜬다. 그 노드는 다른 파드를 받지 않는다.
+      nodeSelector: { meterengine/node: db }
+      tolerations:
+        - { key: meterengine/node, value: db, effect: NoSchedule }
       containers:
         - name: postgres
           image: postgres:18
@@ -54,10 +58,10 @@ spec:
             exec:
               command: ["pg_isready", "-h", "127.0.0.1", "-U", "meterengine", "-d", "meterengine"]
             periodSeconds: 5
-          # 1일 차 Compose 측정 환경과 같은 한도다
+          # 노드(db.t4g.medium과 같은 4GiB)에서 kubelet 몫을 뺀 3.5Gi 안에 들게 한다
           resources:
-            requests: { cpu: "1", memory: 4Gi }
-            limits: { cpu: "2", memory: 4Gi }
+            requests: { cpu: "1", memory: 3Gi }
+            limits: { cpu: "2", memory: 3Gi }
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql

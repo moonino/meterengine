@@ -1,5 +1,5 @@
-# 노트북 한 대에서 도는 로컬 클러스터. worker 셋을 같은 크기의 서버처럼 쓴다.
-# SYSTEM_RESERVED는 scripts/create-cluster.sh가 Docker의 크기에 맞춰 채운다.
+# 노트북 한 대에서 도는 로컬 클러스터의 control-plane이다.
+# worker는 scripts/create-cluster.sh가 역할마다 정한 수와 크기로 이 뒤에 붙인다.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: meterengine
@@ -10,24 +10,3 @@ nodes:
       - containerPort: 30080
         hostPort: 28080
         protocol: TCP
-  - role: worker
-    kubeadmConfigPatches:
-      - |
-        kind: JoinConfiguration
-        nodeRegistration:
-          kubeletExtraArgs:
-            system-reserved: "SYSTEM_RESERVED"
-  - role: worker
-    kubeadmConfigPatches:
-      - |
-        kind: JoinConfiguration
-        nodeRegistration:
-          kubeletExtraArgs:
-            system-reserved: "SYSTEM_RESERVED"
-  - role: worker
-    kubeadmConfigPatches:
-      - |
-        kind: JoinConfiguration
-        nodeRegistration:
-          kubeletExtraArgs:
-            system-reserved: "SYSTEM_RESERVED"

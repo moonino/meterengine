@@ -27,6 +27,10 @@ spec:
       labels:
         app: kafka
     spec:
+      # Kafka 전용 노드에만 뜬다. 그 노드는 다른 파드를 받지 않는다.
+      nodeSelector: { meterengine/node: kafka }
+      tolerations:
+        - { key: meterengine/node, value: kafka, effect: NoSchedule }
       securityContext:
         # 이미지가 uid 1000으로 돌아 볼륨에 쓸 수 있게 한다
         fsGroup: 1000
@@ -45,14 +49,17 @@ spec:
             - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
             - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
             - { name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data }
+            # 이미지 기본값 1GB는 아래 메모리 한도에 힙 밖의 몫을 남기지 못한다
+            - { name: KAFKA_HEAP_OPTS, value: "-Xms640m -Xmx640m" }
           ports:
             - containerPort: 9092
           readinessProbe:
             tcpSocket: { port: 9092 }
             periodSeconds: 5
+          # 노드(kafka.t3.small과 같은 2GiB)에서 kubelet 몫을 뺀 1.5Gi 안에 들게 한다
           resources:
-            requests: { cpu: 500m, memory: 2Gi }
-            limits: { cpu: "2", memory: 2Gi }
+            requests: { cpu: 500m, memory: 1280Mi }
+            limits: { cpu: "2", memory: 1280Mi }
           volumeMounts:
             - name: data
               mountPath: /var/lib/kafka/data

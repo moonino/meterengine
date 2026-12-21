@@ -1,32 +1,72 @@
 #!/usr/bin/env bash
-# kind 클러스터를 만들고 worker를 정한 크기의 서버처럼 자른다.
+# kind 클러스터를 만들고 worker를 역할마다 정한 크기의 서버처럼 자른다.
 set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
-WORKER_COUNT=3
-# worker 한 대의 크기. CPU는 팀의 AWS 앱 서버와 같고, 메모리는 4Gi짜리 저장소 하나와 backend 하나가 들어가는 크기다.
-WORKER_CPUS=2
-WORKER_MEMORY_MI=6144
+# 역할, 대수, 메모리(Mi). 팀의 AWS 운영 인스턴스(t4g.medium, db.t4g.medium, kafka.t3.small)의 크기를 따른다.
+NODE_GROUPS=(
+  "app 2 4096"
+  "db 1 4096"
+  "kafka 3 2048"
+  "clickhouse 1 4096"
+  "ops 1 3072"
+)
+# 아무 파드나 받는 역할. 나머지 노드는 taint로 막아 제 역할의 파드만 받는다.
+OPEN_ROLE=app
+NODE_ROLE_KEY=meterengine/node
+NODE_CPUS=2
 # 노드의 메모리 가운데 kubelet과 컨테이너 실행기가 쓰는 몫. 파드는 나머지만 쓴다.
-WORKER_SYSTEM_MEMORY_MI=512
-# control-plane 노드와 Docker 자체가 쓸 몫
-DOCKER_SPARE_MEMORY_MI=4096
+NODE_SYSTEM_MEMORY_MI=512
 
 docker_cpus=$(docker info --format '{{.NCPU}}')
 docker_memory_mi=$(( $(docker info --format '{{.MemTotal}}') / 1024 / 1024 ))
-needed_memory_mi=$(( WORKER_COUNT * WORKER_MEMORY_MI + DOCKER_SPARE_MEMORY_MI ))
-if [ "$docker_memory_mi" -lt "$needed_memory_mi" ]; then
-  echo "Docker 메모리가 모자란다: ${docker_memory_mi}Mi, 필요한 양 ${needed_memory_mi}Mi" >&2
-  exit 1
-fi
+
+taint_of() {
+  local role=$1
+  if [ "$role" != "$OPEN_ROLE" ]; then
+    echo "          taints: [{ key: $NODE_ROLE_KEY, value: $role, effect: NoSchedule }]"
+  fi
+}
 
 # kubelet은 노드의 용량을 Docker 전체로 안다. 파드 몫을 뺀 나머지를 예약으로 돌려 파드 몫만 남긴다.
-reserved_cpus=$(( docker_cpus - WORKER_CPUS ))
-reserved_memory_mi=$(( docker_memory_mi - (WORKER_MEMORY_MI - WORKER_SYSTEM_MEMORY_MI) ))
-sed "s/SYSTEM_RESERVED/cpu=${reserved_cpus},memory=${reserved_memory_mi}Mi/" "$KUBERNETES_HOME/kind/cluster.yaml" \
-  | kind create cluster --config - --kubeconfig "$KUBECONFIG"
+worker_of() {
+  local role=$1 memory_mi=$2
+  local reserved_cpus=$(( docker_cpus - NODE_CPUS ))
+  local reserved_memory_mi=$(( docker_memory_mi - (memory_mi - NODE_SYSTEM_MEMORY_MI) ))
+  cat <<WORKER
+  - role: worker
+    labels:
+      $NODE_ROLE_KEY: $role
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            system-reserved: "cpu=${reserved_cpus},memory=${reserved_memory_mi}Mi"
+WORKER
+  taint_of "$role"
+}
+
+workers() {
+  local group role count memory_mi
+  for group in "${NODE_GROUPS[@]}"; do
+    read -r role count memory_mi <<<"$group"
+    for _ in $(seq "$count"); do
+      worker_of "$role" "$memory_mi"
+    done
+  done
+}
 
 # 예약은 파드의 메모리 합만 막고 CPU는 막지 못한다. 노드 컨테이너에 한도를 걸어 노드 전체를 막는다.
-for worker in $(kind get nodes --name "$CLUSTER_NAME" | grep worker); do
-  docker update --cpus "$WORKER_CPUS" --memory "${WORKER_MEMORY_MI}m" --memory-swap "${WORKER_MEMORY_MI}m" "$worker" >/dev/null
-done
+limit_nodes() {
+  local group role memory_mi node
+  for group in "${NODE_GROUPS[@]}"; do
+    read -r role _ memory_mi <<<"$group"
+    for node in $(kubectl get nodes -l "$NODE_ROLE_KEY=$role" -o jsonpath='{.items[*].metadata.name}'); do
+      docker update --cpus "$NODE_CPUS" --memory "${memory_mi}m" --memory-swap "${memory_mi}m" "$node" >/dev/null
+    done
+  done
+}
+
+{ cat "$KUBERNETES_HOME/kind/cluster.yaml"; workers; } | kind create cluster --config - --kubeconfig "$KUBECONFIG"
+limit_nodes

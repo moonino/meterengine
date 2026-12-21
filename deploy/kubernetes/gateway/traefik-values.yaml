@@ -13,6 +13,9 @@ gateway:
 service:
   spec:
     type: NodePort
+# 앱 노드에만 뜬다
+nodeSelector:
+  meterengine/node: app
 ports:
   web:
     # kind 설정이 이 포트를 노트북의 28080으로 연다

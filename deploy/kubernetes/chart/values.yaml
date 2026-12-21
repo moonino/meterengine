@@ -15,6 +15,10 @@ roles:
     replicas: 1
     receivesRequests: false
 
+# backend가 뜰 노드. 저장소와 운영 도구의 노드에는 뜨지 않는다
+nodeSelector:
+  meterengine/node: app
+
 # 1일 차 Compose 측정 환경과 같은 한도다. 메모리는 요청과 한도를 같게 둔다
 resources:
   requests: { cpu: 250m, memory: 768Mi }

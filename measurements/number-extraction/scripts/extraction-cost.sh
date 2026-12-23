@@ -17,6 +17,8 @@ DECIMAL_SCALE=30
 JSON_NUMBER_TYPES="'Int64', 'UInt64', 'Double'"
 JSON_SCALAR_TYPES="$JSON_NUMBER_TYPES, 'String', 'Bool'"
 METHODS="JSON함수 글자그대로 꺼내둔글자 꺼내둔십진수"
+# ClickHouse는 남은 메모리가 스레드당 1GiB에 못 미치면 조회 스레드를 줄인다. 3Gi 파드에서는 몇 MiB 차이로 2개와 1개를 오가서 잴 때는 끈다.
+STEADY_THREADS="max_threads_min_free_memory_per_thread = 0"
 
 source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$REPOSITORY/measurements/dual-write/scripts/stores.sh"
@@ -81,7 +83,7 @@ answer() {
 time_and_memory() {
   local comment="$run_tag-$1"
   for _ in $(seq "$RUNS_PER_QUERY"); do
-    clickhouse "$(usage_query "$1") FORMAT Null SETTINGS log_comment = '$comment'"
+    clickhouse "$(usage_query "$1") FORMAT Null SETTINGS log_comment = '$comment', $STEADY_THREADS"
   done
   clickhouse "SYSTEM FLUSH LOGS"
   clickhouse "SELECT concat('중앙값 ', toString(quantileExact(0.5)(query_duration_ms)), 'ms, 최소 ', toString(min(query_duration_ms)), 'ms, 메모리 ', toString(round(max(memory_usage) / 1048576)), 'MiB')

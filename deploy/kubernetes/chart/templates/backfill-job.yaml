@@ -1,0 +1,30 @@
+{{- if .Values.backfill.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: event-backfill
+  labels:
+    app.kubernetes.io/name: meterengine-backfill
+spec:
+  # 실패한 파드는 남기고 새 파드로 다시 돌린다. 적어 둔 자리 다음부터 이어 간다
+  backoffLimit: {{ .Values.backfill.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        # 요청을 받는 파드를 라벨로 고르는 측정 스크립트에 잡히지 않게 이름을 달리한다
+        app.kubernetes.io/name: meterengine-backfill
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      containers:
+        - name: backend
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            {{- include "meterengine.backendEnv" (dict "root" $ "role" "backfill") | nindent 12 }}
+            - { name: EVENT_BACKFILL_BATCH_SIZE, value: {{ .Values.backfill.batchSize | quote }} }
+            - { name: EVENT_BACKFILL_PAUSE, value: {{ .Values.backfill.pause | quote }} }
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

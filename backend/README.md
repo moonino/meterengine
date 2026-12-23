@@ -379,6 +379,11 @@ unset SESSION
   - 컨슈머는 `EventStore`로 `StagedEventStore`를 받는다. 단계 1에서는 같은 묶음을 PostgreSQL에 먼저, 이어서 ClickHouse에 넣는다. 넣은 것과 중복의 판정은 PostgreSQL을 따른다.
   - ClickHouse에 넣다 실패하면 던져서 PostgreSQL의 트랜잭션을 되돌리고 같은 묶음을 다시 읽는다. 두 저장소 모두 없는 것만 넣으므로 다시 넣어도 건수가 같다.
   - 요청 안에서 바로 저장하는 경로(`EVENT_WRITE_PATH=direct`)는 PostgreSQL에만 쓴다.
+- 이중 쓰기를 켜기 전에 쌓인 이벤트는 역할이 `backfill`인 서버가 ClickHouse로 옮긴다(`EventBackfill`). 이 역할은 `all`에 들지 않고, 옮긴 뒤 종료 코드 0으로 스스로 내려간다.
+  - PostgreSQL의 `event`를 기본 키 차례로 `EVENT_BACKFILL_BATCH_SIZE`(기본 1000)건씩 읽어 `ClickHouseEventStore`로 넣고 `EVENT_BACKFILL_PAUSE`(기본 100ms)만큼 쉰다. 이미 있는 이벤트는 넣지 않는다.
+  - 어디까지 옮겼는지는 `event_backfill` 표의 한 줄에 있다. 처음 시작한 시각(`received_end_at`)보다 앞에 받은 이벤트만 옮기고, 다시 돌리면 적어 둔 자리 다음부터 이어 간다.
+  - 단계가 0이거나 단계를 바꾼 지 30초가 지나지 않았으면 던지고 시작하지 않는다. 서버는 0이 아닌 코드로 끝난다.
+  - 속성은 PostgreSQL이 jsonb로 정리한 글자로 들어간다. 이중 쓰기가 넣은 글자와 키 차례와 띄어쓰기가 다를 수 있고, 값과 숫자의 자릿수는 같다.
 
 ### 웹훅
 

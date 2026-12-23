@@ -47,6 +47,14 @@ kafka:
 # 테스트 키의 분당 한도가 부하와 측정을 막지 않게 올린다. 숫자로 두면 헬름이 6e+06으로 바꿔 앱이 읽지 못한다
 apiKeyTestRateLimitPerMinute: "6000000"
 
+# 이미 쌓인 이벤트를 ClickHouse로 옮기는 Job. 이중 쓰기(단계 1)를 켠 뒤에만 켠다
+backfill:
+  enabled: false
+  # 한 번에 읽어 넣는 건수와 묶음 사이에 쉬는 시간. 이 둘이 옮기는 속도를 정한다
+  batchSize: 1000
+  pause: 100ms
+  backoffLimit: 3
+
 # HTTPRoute가 붙을 입구. Traefik 차트가 만든 Gateway다
 gateway:
   name: traefik-gateway

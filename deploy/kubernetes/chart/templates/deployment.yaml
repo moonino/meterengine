@@ -63,7 +63,7 @@ spec:
             - { name: EVENT_WRITE_PATH, value: kafka }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: {{ $.Values.kafka.bootstrapServers | quote }} }
             - { name: KAFKA_CREATE_TOPICS, value: "true" }
-            - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: "1" }
+            - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: {{ $.Values.kafka.topicReplicas | quote }} }
             - { name: API_KEY_TEST_RATE_LIMIT_PER_MINUTE, value: {{ $.Values.apiKeyTestRateLimitPerMinute | quote }} }
             - { name: JAVA_TOOL_OPTIONS, value: {{ $.Values.javaToolOptions | quote }} }
           {{- if $.Values.probes.enabled }}

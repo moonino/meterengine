@@ -20,12 +20,14 @@
 | api | Deployment | 2 | CPU 2, 메모리 768Mi | 관리 API, 조회, 예약 작업 |
 | consumer | Deployment | 1 | CPU 2, 메모리 768Mi | Kafka를 읽어 저장한다. Service가 없다 |
 | postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
-| kafka | StatefulSet | 1 | CPU 2, 메모리 1280Mi | 브로커 1대, 복제 1, 볼륨 20Gi |
+| kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 
 - backend의 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 저장소의 한도는 제 노드에 들어가게 줄였다. 메모리는 요청과 한도를 같게 둔다.
 - 같은 역할의 파드는 앱 노드 두 대에 나뉘어 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
 - 입구의 규칙은 팀 AWS 환경의 로드 밸런서 규칙과 같다. 이벤트를 받는 두 주소의 POST만 ingest로 가고, 같은 주소의 조회와 나머지 `/v1`은 api로 간다. `/actuator`는 열지 않는다.
+- Kafka는 브로커 세 대가 컨트롤러를 겸한다(KRaft). 토픽은 복제 3이고 복제본 둘에 쓰여야 받은 것으로 친다. 한 대가 죽어도 수집은 계속된다. 잰 값은 [`measurements/broker-failure/README.md`](../../measurements/broker-failure/README.md)에 있다.
+  - 브로커 수를 바꾸면 Kafka의 StatefulSet과 볼륨을 지우고 다시 만든다. 정족수의 구성원을 띄운 뒤에 바꿀 수 없다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -37,7 +39,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | --- | --- | --- | --- | --- | --- |
 | app | 2 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium | ingest, api, consumer, traefik |
 | db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
-| kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka. 지금은 한 대에만 뜬다 |
+| kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka 브로커 하나씩 |
 | clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | 아직 비어 있다 |
 | ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | 아직 비어 있다 |
 

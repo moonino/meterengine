@@ -15,6 +15,8 @@
 
 ## 재기
 
+- `switch-under-load.sh`와 `delay-under-load.sh`는 단계를 0으로 되돌린다. 이미 쌓인 이벤트를 옮긴 뒤([`measurements/backfill`](../backfill/README.md))에는 그 뒤에 받는 이벤트가 ClickHouse에서 빠지므로 `stores.sh`가 0으로 돌리기를 거절하고 스크립트가 멈춘다. 이 클러스터는 2026-12-23에 옮겼다.
+
 ```
 measurements/dual-write/scripts/switch-under-load.sh <실행 이름> <부하 전에 띄워 둘 옛 판의 태그>
 ```

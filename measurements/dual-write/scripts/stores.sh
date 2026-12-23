@@ -44,8 +44,17 @@ wait_until_every_pod_reads() {
   done
 }
 
+# 이미 쌓인 이벤트를 옮긴 뒤에 이중 쓰기를 끄면 그 뒤에 받는 이벤트가 ClickHouse에서 빠진다.
+refuse_turning_dual_write_off_after_backfill() {
+  if [ "$1" = 0 ] && [ "$(postgres 'SELECT count(*) FROM event_backfill')" != 0 ]; then
+    echo "이미 쌓인 이벤트를 옮긴 뒤라 단계를 0으로 돌리지 않는다(measurements/backfill/README.md)" >&2
+    exit 1
+  fi
+}
+
 # 바꾼 시각을 DB의 시계로 돌려준다. event의 received_at과 같은 시계라 그대로 견줄 수 있다.
 change_stage() {
+  refuse_turning_dual_write_off_after_backfill "$1"
   postgres "UPDATE event_store_transition SET stage = $1, changed_at = now() RETURNING changed_at" | head -1
 }
 

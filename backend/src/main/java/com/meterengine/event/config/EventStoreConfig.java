@@ -5,6 +5,7 @@ import com.meterengine.event.repository.EventRepository;
 import com.meterengine.event.repository.EventStore;
 import com.meterengine.event.repository.EventStoreStageCache;
 import com.meterengine.event.repository.StagedEventStore;
+import com.meterengine.event.service.EventCountReconciliation;
 import com.meterengine.global.clickhouse.ClickHouseGateway;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,5 +23,13 @@ public class EventStoreConfig {
       EventStoreStageCache eventStoreStageCache) {
     return new StagedEventStore(
         eventRepository, new ClickHouseEventStore(clickHouseGateway), eventStoreStageCache);
+  }
+
+  // 견줄 때는 단계와 무관하게 두 저장소에 각각 묻는다.
+  @Bean
+  EventCountReconciliation eventCountReconciliation(
+      EventRepository eventRepository, ClickHouseGateway clickHouseGateway) {
+    return new EventCountReconciliation(
+        eventRepository, new ClickHouseEventStore(clickHouseGateway));
   }
 }

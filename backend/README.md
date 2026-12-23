@@ -386,6 +386,7 @@ unset SESSION
   - 어디까지 옮겼는지는 `event_backfill` 표의 한 줄에 있다. 처음 시작한 시각(`received_end_at`)보다 앞에 받은 이벤트만 옮기고, 다시 돌리면 적어 둔 자리 다음부터 이어 간다.
   - 단계가 0이거나 단계를 바꾼 지 30초가 지나지 않았으면 던지고 시작하지 않는다. 서버는 0이 아닌 코드로 끝난다.
   - 속성은 PostgreSQL이 jsonb로 정리한 글자로 들어간다. 이중 쓰기가 넣은 글자와 키 차례와 띄어쓰기가 다를 수 있고, 값과 숫자의 자릿수는 같다.
+- 이중 쓰기 단계부터는 두 저장소의 이벤트 수를 매일 04:30 KST에 견준다(`EventCountReconciliationScheduler`, 주기는 `meterengine.event.count-reconciliation-cron`). 받은 시각이 실행 5분 전까지인 이벤트를 도입사의 환경마다 세고, 다른 곳 없이 끝난 회차가 견준 끝에서 이어 간다(그런 회차가 없으면 처음부터). 수가 다른 곳은 경고 로그에 남고 실행 기록(`scheduled_job_run`, 작업 이름 `event_count_reconciliation`)의 실패 건수로 센다. 운영 현황과 경보에는 올리지 않는다.
 
 ### 웹훅
 

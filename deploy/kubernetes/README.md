@@ -37,6 +37,7 @@
   - 앱은 Service `clickhouse`의 8123(HTTP)으로 `clickhouse` Secret의 계정을 써서 들어온다. 기본 계정(`default`)은 ClickHouse 파드 안에서만 쓸 수 있다.
   - 이벤트 표는 `scripts/up.sh`가 [`backend/src/main/resources/clickhouse/event.sql`](../../backend/src/main/resources/clickhouse/event.sql)로 만든다. backend의 시험이 쓰는 것과 같은 파일이다.
   - 전환 단계가 1이면 consumer가 이벤트를 여기에도 쓴다. 부하 중에 켜고 잰 값은 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)에 있다.
+  - 이중 쓰기를 켜기 전에 쌓인 이벤트도 옮겨 두었다. 지금은 PostgreSQL과 건수가 같다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -179,6 +180,7 @@ kubectl -n meterengine exec postgres-0 -- psql -U meterengine -d meterengine -c 
 - 속도를 바꾸려면 `--set backfill.enabled=true`를 뺀 명령으로 Job을 지우고 값을 바꿔 다시 켠다. Job의 파드 틀은 만든 뒤에 고칠 수 없다.
 - 다 옮기면 `finished_at`이 차고 파드가 Completed로 끝난다. 그 뒤에 다시 켜도 아무것도 넣지 않는다.
 - 두 저장소가 같은지는 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)의 대조 스크립트로 본다.
+- 이 클러스터에서는 2026-12-23에 옮겼다. 그 뒤로 전환 단계는 1이다. 잰 값은 [`measurements/backfill/README.md`](../../measurements/backfill/README.md)에 있다.
 
 ## 지우기
 
@@ -191,6 +193,5 @@ deploy/kubernetes/scripts/down.sh
 ## 아직 없는 것
 
 - backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
-- 이미 쌓인 이벤트를 옮기는 Job은 있지만 이 클러스터에서 아직 돌리지 않았다. ClickHouse에는 이중 쓰기를 켠 동안 받은 이벤트만 있다.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

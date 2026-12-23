@@ -15,7 +15,7 @@ import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventIngestRecord;
 import com.meterengine.event.dto.EventTransactionKey;
 import com.meterengine.event.repository.EventRejectionRepository;
-import com.meterengine.event.repository.EventRepository;
+import com.meterengine.event.repository.EventStore;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
@@ -42,7 +42,7 @@ class EventConsumeServiceTest {
   private static final Instant STORED_AT = Instant.parse("2026-11-11T03:00:00Z");
   private static final Duration STORAGE_DELAY = Duration.ofSeconds(7);
 
-  @Mock private EventRepository eventRepository;
+  @Mock private EventStore eventStore;
   @Mock private EventRejectionRepository eventRejectionRepository;
   @Mock private CustomerDirectory customerDirectory;
   @Mock private EventDeadLetterPublisher eventDeadLetterPublisher;
@@ -59,7 +59,7 @@ class EventConsumeServiceTest {
   void setUp() {
     eventConsumeService =
         new EventConsumeService(
-            eventRepository,
+            eventStore,
             eventRejectionRepository,
             customerDirectory,
             eventDeadLetterPublisher,
@@ -72,7 +72,7 @@ class EventConsumeServiceTest {
   // DLQ로 보내고 넘어가면 DB가 죽은 동안의 이벤트가 전부 DLQ에 쌓인다. 던져서 같은 묶음을 다시 읽게 한다.
   @Test
   void DB가_답하지_않으면_DLQ로_보내지_않고_던진다() {
-    when(eventRepository.findExistingTransactionKeys(any()))
+    when(eventStore.findExistingTransactionKeys(any()))
         .thenThrow(new QueryTimeoutException("statement timeout"));
 
     assertThatThrownBy(() -> eventConsumeService.consume(List.of(eventIngestRecord())))
@@ -84,7 +84,7 @@ class EventConsumeServiceTest {
   @Test
   void 저장한_이벤트마다_접수부터_저장까지_걸린_시간을_남긴다() {
     when(customerDirectory.active(any())).thenReturn(Map.of(customerKey(), true));
-    when(eventRepository.insertAllMessagesIfAbsent(any()))
+    when(eventStore.insertAllMessagesIfAbsent(any()))
         .thenReturn(List.of(EventTransactionKey.of(message(organizationId))));
 
     eventConsumeService.consume(List.of(eventIngestRecord()));
@@ -98,7 +98,7 @@ class EventConsumeServiceTest {
   @Test
   void 중복은_저장_지연을_남기지_않는다() {
     when(customerDirectory.active(any())).thenReturn(Map.of(customerKey(), true));
-    when(eventRepository.insertAllMessagesIfAbsent(any())).thenReturn(List.of());
+    when(eventStore.insertAllMessagesIfAbsent(any())).thenReturn(List.of());
 
     eventConsumeService.consume(List.of(eventIngestRecord()));
 
@@ -113,9 +113,9 @@ class EventConsumeServiceTest {
             eventIngestRecord(message(organizationId)),
             eventIngestRecord(message(UUID.randomUUID()))));
 
-    verify(eventRepository, times(1)).findExistingTransactionKeys(any());
+    verify(eventStore, times(1)).findExistingTransactionKeys(any());
     verify(customerDirectory, times(1)).active(any());
-    verify(eventRepository, times(1)).insertAllMessagesIfAbsent(any());
+    verify(eventStore, times(1)).insertAllMessagesIfAbsent(any());
   }
 
   private CustomerKey customerKey() {

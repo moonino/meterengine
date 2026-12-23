@@ -38,6 +38,8 @@ database:
   secretName: postgres
 kafka:
   bootstrapServers: kafka:9092
+  # 이벤트 토픽의 복제 수. 브로커 수와 같게 둔다
+  topicReplicas: 3
 # 테스트 키의 분당 한도가 부하와 측정을 막지 않게 올린다. 숫자로 두면 헬름이 6e+06으로 바꿔 앱이 읽지 못한다
 apiKeyTestRateLimitPerMinute: "6000000"
 

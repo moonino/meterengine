@@ -5,12 +5,15 @@ metadata:
   namespace: meterengine
 spec:
   clusterIP: None
+  # 브로커는 준비되기 전에 서로를 찾아야 정족수를 이룬다
+  publishNotReadyAddresses: true
   selector:
     app: kafka
   ports:
-    - port: 9092
+    - { name: client, port: 9092 }
+    - { name: controller, port: 9093 }
 ---
-# 브로커 한 대, 복제 1이다. 브로커 장애는 이 환경의 대상이 아니다.
+# 브로커 세 대, 복제 3이다. 한 대가 죽어도 남은 둘이 받는다.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -18,7 +21,11 @@ metadata:
   namespace: meterengine
 spec:
   serviceName: kafka
-  replicas: 1
+  replicas: 3
+  # 세 대가 서로를 봐야 뜨므로 차례를 기다리지 않고 함께 띄운다
+  podManagementPolicy: Parallel
+  # 다시 뜬 브로커는 IP가 바뀐다. 다른 브로커가 새 IP를 알 때까지(클러스터 DNS의 캐시 30초) 다음 브로커를 내리지 않는다.
+  minReadySeconds: 30
   selector:
     matchLabels:
       app: kafka
@@ -31,31 +38,62 @@ spec:
       nodeSelector: { meterengine/node: kafka }
       tolerations:
         - { key: meterengine/node, value: kafka, effect: NoSchedule }
+      # 노드 한 대에 브로커 하나만 둔다. 노드가 죽을 때 브로커 둘을 함께 잃지 않게 한다.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: { matchLabels: { app: kafka } }
       securityContext:
         # 이미지가 uid 1000으로 돌아 볼륨에 쓸 수 있게 한다
         fsGroup: 1000
       containers:
         - name: kafka
           image: apache/kafka:4.3.1
+          # 브로커 번호와 알릴 주소는 파드마다 달라야 해서 파드 이름(kafka-0)의 번호로 만든다
+          command:
+            - sh
+            - -c
+            - |
+              export KAFKA_NODE_ID=$(( ${HOSTNAME##*-} + 1 ))
+              export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://$HOSTNAME.kafka.meterengine.svc.cluster.local:9092
+              exec /etc/kafka/docker/run
           env:
-            - { name: KAFKA_NODE_ID, value: "1" }
             - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
             - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
-            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka-0.kafka.meterengine.svc.cluster.local:9092" }
             - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER }
             - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" }
-            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
-            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
-            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
-            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+              value: "1@kafka-0.kafka.meterengine.svc.cluster.local:9093,2@kafka-1.kafka.meterengine.svc.cluster.local:9093,3@kafka-2.kafka.meterengine.svc.cluster.local:9093"
+            - { name: KAFKA_DEFAULT_REPLICATION_FACTOR, value: "3" }
+            # 복제본 둘에 쓰여야 받은 것으로 친다. 한 대가 죽어도 받고, 두 대가 죽으면 받지 않는다.
+            - { name: KAFKA_MIN_INSYNC_REPLICAS, value: "2" }
+            # 따라오지 못한 복제본이 리더가 되면 받은 메시지를 잃는다. 팀의 MSK 설정과 같게 적어 둔다.
+            - { name: KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE, value: "false" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "3" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "3" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "2" }
             - { name: KAFKA_LOG_DIRS, value: /var/lib/kafka/data }
             # 이미지 기본값 1GB는 아래 메모리 한도에 힙 밖의 몫을 남기지 못한다
             - { name: KAFKA_HEAP_OPTS, value: "-Xms640m -Xmx640m" }
           ports:
             - containerPort: 9092
+          # 포트가 열린 것만으로는 준비된 것이 아니다. 이 브로커가 복제를 다 따라잡았을 때만 준비됐다고 답한다.
+          # 차례로 재시작할 때 Kubernetes가 이 답을 보고 다음 브로커를 내린다.
           readinessProbe:
-            tcpSocket: { port: 9092 }
-            periodSeconds: 5
+            exec:
+              command:
+                - sh
+                - -c
+                - |
+                  id=$(( ${HOSTNAME##*-} + 1 ))
+                  behind=$(KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
+                    --describe --under-replicated-partitions) || exit 1
+                  echo "$behind" | awk -v id="$id" '
+                    /Isr:/ { for (i = 1; i < NF; i++) if ($i == "Isr:") in_sync = "," $(i + 1) ","
+                             if (index(in_sync, "," id ",") == 0) exit 1 }'
+            periodSeconds: 10
+            timeoutSeconds: 8
           # 노드(kafka.t3.small과 같은 2GiB)에서 kubelet 몫을 뺀 1.5Gi 안에 들게 한다
           resources:
             requests: { cpu: 500m, memory: 1280Mi }

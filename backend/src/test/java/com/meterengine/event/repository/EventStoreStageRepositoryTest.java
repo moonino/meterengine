@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.meterengine.TestcontainersConfiguration;
+import java.time.OffsetDateTime;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +31,14 @@ class EventStoreStageRepositoryTest {
     jdbcTemplate.update("UPDATE event_store_transition SET stage = 1, changed_at = now()");
 
     assertThat(eventStoreStageRepository.find()).isEqualTo(EventStoreStage.DUAL_WRITE);
+  }
+
+  @Test
+  void 단계를_바꾼_시각을_읽는다() {
+    OffsetDateTime changedAt = OffsetDateTime.parse("2026-12-24T09:00:00.123456+09:00");
+    jdbcTemplate.update("UPDATE event_store_transition SET stage = 1, changed_at = ?", changedAt);
+
+    assertThat(eventStoreStageRepository.findChangedAt()).isEqualTo(changedAt.toInstant());
   }
 
   @Test

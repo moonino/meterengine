@@ -10,7 +10,7 @@ import com.meterengine.event.dto.EventIngestRecord;
 import com.meterengine.event.dto.EventMessageInsertion;
 import com.meterengine.event.dto.EventTransactionKey;
 import com.meterengine.event.repository.EventRejectionRepository;
-import com.meterengine.event.repository.EventRepository;
+import com.meterengine.event.repository.EventStore;
 import com.meterengine.global.error.ErrorCode;
 import java.time.Clock;
 import java.time.Duration;
@@ -46,7 +46,7 @@ public class EventConsumeService {
           .thenComparing(EventTransactionKey::environmentScopeId)
           .thenComparing(EventTransactionKey::transactionId);
 
-  private final EventRepository eventRepository;
+  private final EventStore eventStore;
   private final EventRejectionRepository eventRejectionRepository;
   private final CustomerDirectory customerDirectory;
   private final EventDeadLetterPublisher eventDeadLetterPublisher;
@@ -56,7 +56,7 @@ public class EventConsumeService {
   private final Clock clock;
 
   EventConsumeService(
-      EventRepository eventRepository,
+      EventStore eventStore,
       EventRejectionRepository eventRejectionRepository,
       CustomerDirectory customerDirectory,
       EventDeadLetterPublisher eventDeadLetterPublisher,
@@ -64,7 +64,7 @@ public class EventConsumeService {
       JsonMapper jsonMapper,
       PlatformTransactionManager platformTransactionManager,
       Clock clock) {
-    this.eventRepository = eventRepository;
+    this.eventStore = eventStore;
     this.eventRejectionRepository = eventRejectionRepository;
     this.customerDirectory = customerDirectory;
     this.eventDeadLetterPublisher = eventDeadLetterPublisher;
@@ -136,7 +136,7 @@ public class EventConsumeService {
   private Tally storeMessages(List<EventIngestMessage> messages) {
     Set<EventTransactionKey> existing =
         new HashSet<>(
-            eventRepository.findExistingTransactionKeys(
+            eventStore.findExistingTransactionKeys(
                 messages.stream().map(EventTransactionKey::of).distinct().toList()));
     Map<CustomerKey, Boolean> customers =
         customerDirectory.active(
@@ -164,7 +164,7 @@ public class EventConsumeService {
         Comparator.comparing(
             insertion -> EventTransactionKey.of(insertion.message()), INSERT_ORDER));
     Set<EventTransactionKey> inserted =
-        new HashSet<>(eventRepository.insertAllMessagesIfAbsent(insertions));
+        new HashSet<>(eventStore.insertAllMessagesIfAbsent(insertions));
     for (EventMessageInsertion insertion : insertions) {
       if (inserted.contains(EventTransactionKey.of(insertion.message()))) {
         tally.storedAcceptedAts.add(insertion.message().acceptedAt());

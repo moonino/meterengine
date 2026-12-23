@@ -19,7 +19,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public class EventRepository {
+public class EventRepository implements EventStore {
 
   // 월 조회(month)가 네 자리 연도까지만 받아 그 밖의 달은 열 수 없다.
   public static final String OPENABLE_MONTH_CONDITION =
@@ -89,6 +89,7 @@ public class EventRepository {
   }
 
   // 컨슈머는 요청 밖에서 돌아 환경과 요청 주체를 메시지에서 받는다. received_at은 수집 서버가 받은 시각이다.
+  @Override
   public List<EventTransactionKey> insertAllMessagesIfAbsent(
       List<EventMessageInsertion> insertions) {
     if (insertions.isEmpty()) {
@@ -124,6 +125,7 @@ public class EventRepository {
   }
 
   // 컨슈머가 읽은 묶음에는 여러 도입사의 메시지가 섞여 있다. 세 배열의 같은 자리가 이벤트 하나를 가리킨다.
+  @Override
   public List<EventTransactionKey> findExistingTransactionKeys(
       List<EventTransactionKey> transactionKeys) {
     if (transactionKeys.isEmpty()) {

@@ -1,0 +1,117 @@
+package com.meterengine.event.repository;
+
+import com.meterengine.event.dto.EventIngestMessage;
+import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.dto.EventTransactionKey;
+import com.meterengine.global.clickhouse.ClickHouseGateway;
+import com.meterengine.global.clickhouse.ClickHouseRecord;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+// ClickHouse에는 고유 제약이 없어 넣기 전에 이미 있는지 찾는다.
+// 같은 transaction_id는 한 파티션에서 차례로 처리되므로(EventIngestMessage.key) 찾기와 넣기 사이에 같은 번호가 끼어들지 않는다.
+public class ClickHouseEventStore implements EventStore {
+
+  private static final String EVENT_TABLE = "event";
+  private static final DateTimeFormatter DATE_TIME_64 =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS").withZone(ZoneOffset.UTC);
+  // 세 배열의 같은 자리가 이벤트 하나를 가리킨다. 병합 전에는 같은 행이 둘 보일 수 있어 DISTINCT로 줄인다.
+  private static final String FIND_EXISTING_TRANSACTION_KEYS =
+      """
+      SELECT DISTINCT organization_id, environment_scope_id, transaction_id
+      FROM event
+      WHERE (organization_id, environment_scope_id, transaction_id) IN (
+        SELECT organization_id, environment_scope_id, transaction_id
+        FROM (
+          SELECT
+            {organization_ids:Array(UUID)} AS organization_id,
+            {environment_scope_ids:Array(UUID)} AS environment_scope_id,
+            {transaction_ids:Array(String)} AS transaction_id
+        )
+        ARRAY JOIN organization_id, environment_scope_id, transaction_id
+      )
+      """;
+
+  private final ClickHouseGateway clickHouseGateway;
+
+  public ClickHouseEventStore(ClickHouseGateway clickHouseGateway) {
+    this.clickHouseGateway = clickHouseGateway;
+  }
+
+  @Override
+  public List<EventTransactionKey> findExistingTransactionKeys(
+      List<EventTransactionKey> transactionKeys) {
+    if (transactionKeys.isEmpty()) {
+      return List.of();
+    }
+    return clickHouseGateway.query(
+        FIND_EXISTING_TRANSACTION_KEYS,
+        Map.of(
+            "organization_ids",
+                transactionKeys.stream().map(EventTransactionKey::organizationId).toList(),
+            "environment_scope_ids",
+                transactionKeys.stream().map(EventTransactionKey::environmentScopeId).toList(),
+            "transaction_ids",
+                transactionKeys.stream().map(EventTransactionKey::transactionId).toList()),
+        ClickHouseEventStore::transactionKey);
+  }
+
+  @Override
+  public List<EventTransactionKey> insertAllMessagesIfAbsent(
+      List<EventMessageInsertion> insertions) {
+    Set<EventTransactionKey> existing =
+        new HashSet<>(
+            findExistingTransactionKeys(
+                insertions.stream().map(ClickHouseEventStore::transactionKey).toList()));
+    List<EventMessageInsertion> absent =
+        insertions.stream()
+            .filter(insertion -> !existing.contains(transactionKey(insertion)))
+            .toList();
+    if (absent.isEmpty()) {
+      return List.of();
+    }
+    clickHouseGateway.insert(EVENT_TABLE, absent.stream().map(ClickHouseEventStore::row).toList());
+    return absent.stream().map(ClickHouseEventStore::transactionKey).toList();
+  }
+
+  private static EventTransactionKey transactionKey(EventMessageInsertion insertion) {
+    return EventTransactionKey.of(insertion.message());
+  }
+
+  private static EventTransactionKey transactionKey(ClickHouseRecord record) {
+    return new EventTransactionKey(
+        record.uuid("organization_id"),
+        record.uuid("environment_scope_id"),
+        record.string("transaction_id"));
+  }
+
+  // 값이 없는 열이 있어 Map.of 대신 HashMap을 쓴다.
+  private static Map<String, Object> row(EventMessageInsertion insertion) {
+    EventIngestMessage message = insertion.message();
+    EventTransactionKey transactionKey = EventTransactionKey.of(message);
+    Map<String, Object> row = new HashMap<>();
+    row.put("organization_id", message.organizationId());
+    row.put("environment_scope_id", transactionKey.environmentScopeId());
+    row.put("transaction_id", message.transactionId());
+    row.put("customer_id", message.customerId());
+    row.put("type", message.type());
+    row.put("properties", insertion.properties());
+    row.put("occurred_at", dateTime64(message.occurredAt().toInstant()));
+    row.put("received_at", dateTime64(message.acceptedAt()));
+    row.put("environment_id", message.environmentId());
+    row.put("request_id", message.requestId());
+    row.put("actor_type", message.actorType());
+    row.put("actor_id", message.actorId());
+    return row;
+  }
+
+  private static String dateTime64(Instant instant) {
+    return DATE_TIME_64.format(instant);
+  }
+}

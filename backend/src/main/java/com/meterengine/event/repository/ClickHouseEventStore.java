@@ -47,18 +47,19 @@ public class ClickHouseEventStore implements EventStore {
   @Override
   public List<EventTransactionKey> findExistingTransactionKeys(
       List<EventTransactionKey> transactionKeys) {
-    if (transactionKeys.isEmpty()) {
-      return List.of();
-    }
+    return TransactionKeyLookups.split(transactionKeys).stream()
+        .flatMap(lookup -> findExisting(lookup).stream())
+        .toList();
+  }
+
+  private List<EventTransactionKey> findExisting(List<EventTransactionKey> lookup) {
     return clickHouseGateway.query(
         FIND_EXISTING_TRANSACTION_KEYS,
         Map.of(
-            "organization_ids",
-                transactionKeys.stream().map(EventTransactionKey::organizationId).toList(),
+            "organization_ids", lookup.stream().map(EventTransactionKey::organizationId).toList(),
             "environment_scope_ids",
-                transactionKeys.stream().map(EventTransactionKey::environmentScopeId).toList(),
-            "transaction_ids",
-                transactionKeys.stream().map(EventTransactionKey::transactionId).toList()),
+                lookup.stream().map(EventTransactionKey::environmentScopeId).toList(),
+            "transaction_ids", lookup.stream().map(EventTransactionKey::transactionId).toList()),
         ClickHouseEventStore::transactionKey);
   }
 

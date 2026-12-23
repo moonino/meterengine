@@ -1,0 +1,34 @@
+# Git에 적은 배포 구성을 보고 클러스터를 그 상태로 맞춘다(Argo CD). 운영 도구 노드에만 뜬다.
+global:
+  nodeSelector:
+    meterengine/node: ops
+  tolerations:
+    - { key: meterengine/node, value: ops, effect: NoSchedule }
+# 노트북의 클러스터라 로그인 연동, 알림, Application을 찍어내는 생성기는 쓰지 않는다
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+configs:
+  params:
+    # 입구를 열지 않고 포트 포워드로만 본다. 그래서 서버의 TLS를 끈다.
+    server.insecure: true
+# 운영 도구 노드의 파드 몫(2.5Gi)을 지표 수집 도구와 나눠 쓰게 한도를 둔다
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 512Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 256Mi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 192Mi }
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 64Mi }

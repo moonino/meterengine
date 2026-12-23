@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.meterengine.customer.api.CustomerKey;
 import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.dto.EventScope;
 import com.meterengine.event.dto.EventTransactionKey;
 import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.global.security.BusinessEnvironmentContext;
@@ -61,10 +62,40 @@ class ClickHouseEventStoreTest extends EventStoreContractTest {
     return new ClickHouseEventStore(clickHouseGateway);
   }
 
+  @Override
+  protected ReceivedEventCounts receivedEventCounts() {
+    return new ClickHouseEventStore(clickHouseGateway);
+  }
+
   // ClickHouse에는 외래 키가 없어 도입사와 고객을 만들어 둘 필요가 없다.
   @Override
   protected CustomerKey customerOfNewOrganization() {
     return new CustomerKey(UUID.randomUUID(), NO_ENVIRONMENT, UUID.randomUUID());
+  }
+
+  // 컨슈머가 찾기와 넣기 사이에 멈췄다 다시 넣으면 병합 전까지 같은 행이 둘 있다.
+  @Test
+  void 같은_이벤트가_두_번_들어가_있어도_한_번만_센다() {
+    UUID organizationId = UUID.randomUUID();
+    Map<String, Object> row =
+        Map.of(
+            "organization_id", organizationId,
+            "environment_scope_id", BusinessEnvironmentContext.scopeId(NO_ENVIRONMENT),
+            "transaction_id", "tx-1",
+            "customer_id", UUID.randomUUID(),
+            "type", "api_call",
+            "properties", "{}",
+            "occurred_at", "2026-12-01 00:30:15.123456",
+            "received_at", "2026-12-01 00:30:16.654321");
+    clickHouseGateway.insert("event", List.of(row));
+    clickHouseGateway.insert("event", List.of(row));
+
+    Map<EventScope, Long> counts =
+        receivedEventCounts().countByScope(ACCEPTED_AT, ACCEPTED_AT.plusSeconds(1));
+
+    assertThat(counts)
+        .containsEntry(
+            new EventScope(organizationId, BusinessEnvironmentContext.scopeId(NO_ENVIRONMENT)), 1L);
   }
 
   // 금액 계산에 쓰는 숫자의 자릿수가 바뀌지 않게 받은 JSON 글자를 그대로 둔다.

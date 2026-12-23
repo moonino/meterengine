@@ -1,0 +1,392 @@
+package com.meterengine.metric.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+import com.meterengine.customer.api.CustomerKey;
+import com.meterengine.event.dto.EventIngestMessage;
+import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.repository.EventStore;
+import com.meterengine.metric.dto.AggregatedQuantities;
+import com.meterengine.metric.dto.DimensionUsage;
+import com.meterengine.metric.entity.BillableMetric;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
+
+// 사용량을 집계해 읽는 구현이 모두 지켜야 하는 동작이다. 금액의 근거라 읽는 곳을 옮겨도 값이 같아야 한다.
+// event는 지울 수 없는 표라 넣은 행을 되돌려야 한다. 시험 메서드가 선언된 이 클래스에 붙여야 되돌려진다.
+@Transactional
+abstract class MetricUsageStoreContractTest {
+
+  private static final String EVENT_TYPE = "llm_request";
+  private static final String TARGET_PROPERTY = "tokens";
+  private static final String DIMENSION_PROPERTY = "model";
+  private static final OffsetDateTime MONTH_START =
+      OffsetDateTime.parse("2026-12-01T00:00:00+09:00");
+  private static final OffsetDateTime MONTH_END = OffsetDateTime.parse("2027-01-01T00:00:00+09:00");
+  private static final OffsetDateTime IN_MONTH = MONTH_START.plusDays(10);
+  private static final OffsetDateTime CUTOFF = MONTH_END.plusDays(3);
+  private static final Instant ACCEPTED_BEFORE_CUTOFF = IN_MONTH.plusSeconds(1).toInstant();
+  private static final Collection<UUID> EVERY_CUSTOMER = null;
+
+  protected abstract MetricUsageStore metricUsageStore();
+
+  // metricUsageStore()가 읽는 저장소에 이벤트를 넣는다.
+  protected abstract EventStore eventStore();
+
+  // 저장소가 이벤트를 받을 수 있는 고객을 새 도입사에 만들어 돌려준다.
+  protected abstract CustomerKey customerOfNewOrganization();
+
+  protected abstract CustomerKey anotherCustomerOfSameOrganization(CustomerKey customer);
+
+  @Test
+  void sum은_숫자를_자릿수_그대로_더한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 0.1234567890123456789}");
+    store(customer, "tx-2", "{\"tokens\": 123456789012345678901234567890}");
+
+    assertThat(totalOf(customer, "sum").rawQuantity())
+        .isEqualByComparingTo("123456789012345678901234567890.1234567890123456789");
+  }
+
+  // 단위로 나눌 때 원본의 소수 자릿수를 쓴다. 자릿수가 달라지면 나눈 값의 자릿수가 달라진다.
+  @Test
+  void sum의_소수_자릿수는_가장_긴_값을_따른다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1.50}");
+    store(customer, "tx-2", "{\"tokens\": 2.5}");
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualTo(new BigDecimal("4.00"));
+  }
+
+  @Test
+  void sum은_숫자가_아닌_값을_더하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-number", "{\"tokens\": 10}");
+    store(customer, "tx-text", "{\"tokens\": \"7\"}");
+    store(customer, "tx-boolean", "{\"tokens\": true}");
+    store(customer, "tx-missing", "{\"other\": 5}");
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualByComparingTo("10");
+  }
+
+  @Test
+  void 안쪽_객체의_같은_이름은_읽지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"a\": {\"tokens\": 9}, \"tokens\": 1}");
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  @Test
+  void count는_대상_속성이_없는_이벤트도_센다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-number", "{\"tokens\": 10}");
+    store(customer, "tx-text", "{\"tokens\": \"7\"}");
+    store(customer, "tx-missing", "{\"other\": 5}");
+
+    assertThat(totalOf(customer, "count").rawQuantity()).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void min은_가장_작은_숫자를_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": -0.000000000000000001}");
+    store(customer, "tx-2", "{\"tokens\": 0}");
+
+    assertThat(totalOf(customer, "min").rawQuantity())
+        .isEqualByComparingTo("-0.000000000000000001");
+  }
+
+  @Test
+  void max는_가장_큰_숫자를_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 99999999999999999999.5}");
+    store(customer, "tx-2", "{\"tokens\": 99999999999999999999.4}");
+
+    assertThat(totalOf(customer, "max").rawQuantity())
+        .isEqualByComparingTo("99999999999999999999.5");
+  }
+
+  // 평균은 나누어떨어지지 않을 수 있다. 금액 계산이 분수 그대로 쓰도록 합과 건수를 따로 낸다.
+  @Test
+  void avg는_합과_건수를_분자와_분모로_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 1}");
+    store(customer, "tx-3", "{\"tokens\": 2}");
+
+    DimensionUsage average = totalOf(customer, "avg");
+
+    assertThat(average.rawQuantityNumerator()).isEqualByComparingTo("4");
+    assertThat(average.rawQuantityDenominator()).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void 속성_값_조합마다_나눠_집계한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 10, \"model\": \"opus\"}");
+    store(customer, "tx-2", "{\"tokens\": 20, \"model\": \"opus\"}");
+    store(customer, "tx-3", "{\"tokens\": 5, \"model\": \"haiku\"}");
+
+    List<DimensionUsage> usages = dimensionUsagesOf(customer, "sum");
+
+    assertThat(usages)
+        .extracting(
+            usage -> usage.dimensionValues().get(DIMENSION_PROPERTY),
+            usage -> usage.rawQuantity().intValueExact())
+        .containsExactlyInAnyOrder(tuple("opus", 30), tuple("haiku", 5));
+  }
+
+  @Test
+  void 조합별로_나눠도_고객_전체는_모든_이벤트를_집계한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 10, \"model\": \"opus\"}");
+    store(customer, "tx-2", "{\"tokens\": 5, \"model\": \"haiku\"}");
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of(DIMENSION_PROPERTY)), CUTOFF, EVERY_CUSTOMER);
+
+    assertThat(quantities.totalByCustomerId().get(customer.customerId()).rawQuantity())
+        .isEqualByComparingTo("15");
+  }
+
+  @Test
+  void 숫자인_속성_값은_적힌_모양이_달라도_같은_조합으로_묶는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 10, \"model\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 20, \"model\": 1.0}");
+
+    List<DimensionUsage> usages = dimensionUsagesOf(customer, "sum");
+
+    assertThat(usages)
+        .singleElement()
+        .extracting(DimensionUsage::rawQuantity)
+        .isEqualTo(new BigDecimal("30"));
+  }
+
+  @Test
+  void 조합을_나누는_속성이_없는_이벤트는_값이_없는_조합으로_묶는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 10}");
+
+    List<DimensionUsage> usages = dimensionUsagesOf(customer, "sum");
+
+    assertThat(usages)
+        .singleElement()
+        .extracting(DimensionUsage::dimensionValues)
+        .isEqualTo(valueless(DIMENSION_PROPERTY));
+  }
+
+  @Test
+  void 집계_마감_시각과_같거나_늦게_받은_이벤트는_빼고_집계한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(
+        insertion(
+            customer,
+            "tx-before",
+            EVENT_TYPE,
+            "{\"tokens\": 1}",
+            IN_MONTH,
+            CUTOFF.toInstant().minusNanos(1000)));
+    store(
+        insertion(customer, "tx-at", EVENT_TYPE, "{\"tokens\": 10}", IN_MONTH, CUTOFF.toInstant()));
+    store(
+        insertion(
+            customer,
+            "tx-after",
+            EVENT_TYPE,
+            "{\"tokens\": 100}",
+            IN_MONTH,
+            CUTOFF.toInstant().plusSeconds(1)));
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  @Test
+  void 그_달의_시작에_발생한_이벤트는_넣고_끝에_발생한_이벤트는_뺀다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(
+        insertion(
+            customer,
+            "tx-before",
+            EVENT_TYPE,
+            "{\"tokens\": 1000}",
+            MONTH_START.minusNanos(1000),
+            ACCEPTED_BEFORE_CUTOFF));
+    store(
+        insertion(
+            customer,
+            "tx-start",
+            EVENT_TYPE,
+            "{\"tokens\": 1}",
+            MONTH_START,
+            ACCEPTED_BEFORE_CUTOFF));
+    store(
+        insertion(
+            customer,
+            "tx-last",
+            EVENT_TYPE,
+            "{\"tokens\": 10}",
+            MONTH_END.minusNanos(1000),
+            ACCEPTED_BEFORE_CUTOFF));
+    store(
+        insertion(
+            customer,
+            "tx-end",
+            EVENT_TYPE,
+            "{\"tokens\": 100}",
+            MONTH_END,
+            ACCEPTED_BEFORE_CUTOFF));
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualByComparingTo("11");
+  }
+
+  @Test
+  void 다른_종류의_이벤트는_집계하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(
+        insertion(
+            customer,
+            "tx-other",
+            "network_traffic",
+            "{\"tokens\": 100}",
+            IN_MONTH,
+            ACCEPTED_BEFORE_CUTOFF));
+
+    assertThat(totalOf(customer, "sum").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  @Test
+  void 다른_도입사의_이벤트는_집계하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customerOfNewOrganization(), "tx-1", "{\"tokens\": 100}");
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of()), CUTOFF, EVERY_CUSTOMER);
+
+    assertThat(quantities.totalByCustomerId()).containsOnlyKeys(customer.customerId());
+  }
+
+  @Test
+  void 고객마다_따로_집계한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    CustomerKey another = anotherCustomerOfSameOrganization(customer);
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(another, "tx-2", "{\"tokens\": 100}");
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of()), CUTOFF, EVERY_CUSTOMER);
+
+    assertThat(quantities.totalByCustomerId().get(customer.customerId()).rawQuantity())
+        .isEqualByComparingTo("1");
+    assertThat(quantities.totalByCustomerId().get(another.customerId()).rawQuantity())
+        .isEqualByComparingTo("100");
+  }
+
+  @Test
+  void 고객을_고르면_그_고객만_집계한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    CustomerKey another = anotherCustomerOfSameOrganization(customer);
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(another, "tx-2", "{\"tokens\": 100}");
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of()), CUTOFF, List.of(another.customerId()));
+
+    assertThat(quantities.totalByCustomerId()).containsOnlyKeys(another.customerId());
+  }
+
+  @Test
+  void 집계할_이벤트가_없는_고객은_결과에_없다() {
+    CustomerKey customer = customerOfNewOrganization();
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of(DIMENSION_PROPERTY)), CUTOFF, EVERY_CUSTOMER);
+
+    assertThat(quantities.totalByCustomerId()).isEmpty();
+    assertThat(quantities.dimensionUsagesByCustomerId()).isEmpty();
+  }
+
+  private DimensionUsage totalOf(CustomerKey customer, String aggregation) {
+    return aggregate(metric(customer, aggregation, List.of()), CUTOFF, EVERY_CUSTOMER)
+        .totalByCustomerId()
+        .get(customer.customerId());
+  }
+
+  private List<DimensionUsage> dimensionUsagesOf(CustomerKey customer, String aggregation) {
+    return aggregate(
+            metric(customer, aggregation, List.of(DIMENSION_PROPERTY)), CUTOFF, EVERY_CUSTOMER)
+        .dimensionUsagesByCustomerId()
+        .get(customer.customerId());
+  }
+
+  private AggregatedQuantities aggregate(
+      BillableMetric metric, OffsetDateTime receivedBefore, Collection<UUID> customerIds) {
+    return metricUsageStore()
+        .aggregate(metric, MONTH_START, MONTH_END, receivedBefore, customerIds);
+  }
+
+  private static BillableMetric metric(
+      CustomerKey customer, String aggregation, List<String> dimensionProperties) {
+    return new BillableMetric(
+        customer.organizationId(),
+        "metric",
+        "지표",
+        EVENT_TYPE,
+        aggregation,
+        TARGET_PROPERTY,
+        dimensionProperties);
+  }
+
+  private void store(CustomerKey customer, String transactionId, String properties) {
+    store(
+        insertion(
+            customer, transactionId, EVENT_TYPE, properties, IN_MONTH, ACCEPTED_BEFORE_CUTOFF));
+  }
+
+  private void store(EventMessageInsertion insertion) {
+    eventStore().insertAllMessagesIfAbsent(List.of(insertion));
+  }
+
+  // 저장소는 받은 JSON 글자(properties)를 넣는다. 메시지의 속성 맵은 저장에 쓰이지 않아 비워 둔다.
+  private static EventMessageInsertion insertion(
+      CustomerKey customer,
+      String transactionId,
+      String type,
+      String properties,
+      OffsetDateTime occurredAt,
+      Instant acceptedAt) {
+    EventIngestMessage message =
+        new EventIngestMessage(
+            EventIngestMessage.CURRENT_SCHEMA_VERSION,
+            customer.organizationId(),
+            customer.environmentId(),
+            transactionId,
+            customer.customerId(),
+            type,
+            Map.of(),
+            occurredAt,
+            acceptedAt,
+            UUID.randomUUID(),
+            "api_key",
+            UUID.randomUUID());
+    return new EventMessageInsertion(message, properties);
+  }
+
+  private static Map<String, Object> valueless(String property) {
+    Map<String, Object> values = new HashMap<>();
+    values.put(property, null);
+    return values;
+  }
+}

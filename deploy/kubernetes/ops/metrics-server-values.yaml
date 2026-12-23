@@ -1,0 +1,12 @@
+# 노드와 파드의 CPU, 메모리 사용량을 kubelet에서 걷어 `kubectl top`으로 보여 준다.
+args:
+  # kind 노드의 kubelet 인증서는 클러스터 CA가 서명한 것이 아니라서 검증을 끈다. 노트북 안의 클러스터에서만 쓴다.
+  - --kubelet-insecure-tls
+# 운영 도구 노드에만 뜬다
+nodeSelector:
+  meterengine/node: ops
+tolerations:
+  - { key: meterengine/node, value: ops, effect: NoSchedule }
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 128Mi }

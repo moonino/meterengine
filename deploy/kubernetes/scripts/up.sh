@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# kind 클러스터를 만들고 저장소, 입구, 앱을 차례로 띄운다. 이미 있는 것은 두고 빠진 것만 채운다.
+# kind 클러스터를 만들고 저장소, 입구, 사용량 수집기, 앱을 차례로 띄운다. 이미 있는 것은 두고 빠진 것만 채운다.
 set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
 GATEWAY_API_VERSION=v1.7.0
 TRAEFIK_CHART_VERSION=43.3.0
+METRICS_SERVER_CHART_VERSION=3.14.0
 WAIT=300s
 
 if ! kind get clusters | grep -qx "$CLUSTER_NAME"; then
@@ -21,6 +22,10 @@ kubectl apply --server-side -f \
   "https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API_VERSION/standard-install.yaml"
 helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
   -n traefik --create-namespace -f "$KUBERNETES_HOME/gateway/traefik-values.yaml" --wait --timeout "$WAIT"
+
+helm upgrade --install metrics-server metrics-server --repo https://kubernetes-sigs.github.io/metrics-server/ \
+  --version "$METRICS_SERVER_CHART_VERSION" -n kube-system \
+  -f "$KUBERNETES_HOME/ops/metrics-server-values.yaml" --wait --timeout "$WAIT"
 
 "$KUBERNETES_HOME/scripts/build-image.sh"
 helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE"

@@ -2,6 +2,7 @@ package com.meterengine.metric.repository;
 
 import com.meterengine.global.math.DecimalFraction;
 import com.meterengine.global.security.BusinessEnvironmentContext;
+import com.meterengine.metric.dto.AggregatedQuantities;
 import com.meterengine.metric.dto.DimensionUsage;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.entity.MetricAggregation;
@@ -19,7 +20,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 @Repository
-public class BillableMetricUsageRepository {
+public class BillableMetricUsageRepository implements MetricUsageStore {
 
   private static final TypeReference<Map<String, Object>> DIMENSION_VALUES_TYPE =
       new TypeReference<>() {};
@@ -32,11 +33,7 @@ public class BillableMetricUsageRepository {
     this.jsonMapper = jsonMapper;
   }
 
-  public record AggregatedQuantities(
-      Map<UUID, DimensionUsage> totalByCustomerId,
-      Map<UUID, List<DimensionUsage>> dimensionUsagesByCustomerId) {}
-
-  // 그 달에 발생했고 receivedBefore 전에 받은 이벤트를 집계한다. customerIds가 있으면 그 고객들만 집계한다.
+  @Override
   public AggregatedQuantities aggregate(
       BillableMetric metric,
       OffsetDateTime start,

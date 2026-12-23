@@ -9,7 +9,7 @@ fi
 RUN_ID="$1"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 
-source "$HERE/scripts/target.sh"
+source "${TARGET:-$HERE/scripts/target.sh}"
 
 mkdir -p "$HERE/k6/results"
 cd "$HERE/k6"

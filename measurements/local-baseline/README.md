@@ -24,7 +24,9 @@
 | `k6/read-latency.js` | 조회 API를 한 번에 하나씩 보내 응답 시간을 잰다 |
 | `scripts/seed.sh` | 이벤트를 넣고 컨슈머가 전부 저장할 때까지 기다린다 |
 | `scripts/measure-reads.sh` | 조회 응답 시간을 잰다 |
-| `scripts/target.sh` | 측정 대상의 주소와 키 |
+| `scripts/target.sh` | 측정 대상의 주소와 키, 저장된 이벤트 수를 세는 방법 |
+
+- 다른 환경을 잴 때는 그 환경의 대상 파일을 `TARGET`으로 준다. 클러스터는 [`cluster-baseline`](../cluster-baseline/README.md)에 있다.
 
 ## 팀 측정 환경과 다른 곳
 

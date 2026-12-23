@@ -24,6 +24,11 @@ class PostgresEventStoreTest extends EventStoreContractTest {
   }
 
   @Override
+  protected ReceivedEventCounts receivedEventCounts() {
+    return eventRepository;
+  }
+
+  @Override
   protected CustomerKey customerOfNewOrganization() {
     UUID organizationId =
         jdbcTemplate.queryForObject(

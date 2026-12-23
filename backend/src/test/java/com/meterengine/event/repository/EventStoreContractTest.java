@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.meterengine.customer.api.CustomerKey;
 import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.dto.EventScope;
 import com.meterengine.event.dto.EventTransactionKey;
+import com.meterengine.global.security.BusinessEnvironmentContext;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -20,8 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 abstract class EventStoreContractTest {
 
   private static final String PROPERTIES = "{\"tokens\": 1520}";
+  private static final Instant WINDOW_START = Instant.parse("2026-12-10T00:00:00Z");
+  private static final Instant INSIDE_WINDOW = Instant.parse("2026-12-10T12:00:00.123456Z");
+  private static final Instant WINDOW_END = Instant.parse("2026-12-11T00:00:00Z");
 
   protected abstract EventStore eventStore();
+
+  protected abstract ReceivedEventCounts receivedEventCounts();
 
   // 저장소가 이벤트를 받을 수 있는 고객을 새 도입사에 만들어 돌려준다.
   protected abstract CustomerKey customerOfNewOrganization();
@@ -92,7 +99,73 @@ abstract class EventStoreContractTest {
     assertThat(existing).isEmpty();
   }
 
+  @Test
+  void 받은_시각이_구간_안인_이벤트를_도입사와_환경마다_센다() {
+    CustomerKey customer = customerOfNewOrganization();
+    eventStore()
+        .insertAllMessagesIfAbsent(
+            List.of(
+                insertionOf(customer, "tx-1", INSIDE_WINDOW),
+                insertionOf(customer, "tx-2", INSIDE_WINDOW)));
+
+    Map<EventScope, Long> counts = receivedEventCounts().countByScope(WINDOW_START, WINDOW_END);
+
+    assertThat(counts).containsEntry(scopeOf(customer), 2L);
+  }
+
+  @Test
+  void 구간의_시작에_받은_이벤트는_세고_끝에_받은_이벤트는_세지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    eventStore()
+        .insertAllMessagesIfAbsent(
+            List.of(
+                insertionOf(customer, "tx-at-start", WINDOW_START),
+                insertionOf(customer, "tx-at-end", WINDOW_END)));
+
+    Map<EventScope, Long> counts = receivedEventCounts().countByScope(WINDOW_START, WINDOW_END);
+
+    assertThat(counts).containsEntry(scopeOf(customer), 1L);
+  }
+
+  @Test
+  void 도입사가_다르면_따로_센다() {
+    CustomerKey customer = customerOfNewOrganization();
+    CustomerKey customerOfAnother = customerOfNewOrganization();
+    eventStore()
+        .insertAllMessagesIfAbsent(
+            List.of(
+                insertionOf(customer, "tx-1", INSIDE_WINDOW),
+                insertionOf(customer, "tx-2", INSIDE_WINDOW),
+                insertionOf(customerOfAnother, "tx-1", INSIDE_WINDOW)));
+
+    Map<EventScope, Long> counts = receivedEventCounts().countByScope(WINDOW_START, WINDOW_END);
+
+    assertThat(counts)
+        .containsEntry(scopeOf(customer), 2L)
+        .containsEntry(scopeOf(customerOfAnother), 1L);
+  }
+
+  @Test
+  void 구간에_받은_이벤트가_없는_도입사는_결과에_없다() {
+    CustomerKey customer = customerOfNewOrganization();
+    eventStore().insertAllMessagesIfAbsent(List.of(insertionOf(customer, "tx-1", WINDOW_END)));
+
+    Map<EventScope, Long> counts = receivedEventCounts().countByScope(WINDOW_START, WINDOW_END);
+
+    assertThat(counts).doesNotContainKey(scopeOf(customer));
+  }
+
+  private static EventScope scopeOf(CustomerKey customer) {
+    return new EventScope(
+        customer.organizationId(), BusinessEnvironmentContext.scopeId(customer.environmentId()));
+  }
+
   private static EventMessageInsertion insertionOf(CustomerKey customer, String transactionId) {
+    return insertionOf(customer, transactionId, Instant.now());
+  }
+
+  private static EventMessageInsertion insertionOf(
+      CustomerKey customer, String transactionId, Instant acceptedAt) {
     EventIngestMessage message =
         new EventIngestMessage(
             EventIngestMessage.CURRENT_SCHEMA_VERSION,
@@ -103,7 +176,7 @@ abstract class EventStoreContractTest {
             "api_call",
             Map.of("tokens", 1520),
             OffsetDateTime.now(),
-            Instant.now(),
+            acceptedAt,
             UUID.randomUUID(),
             "api_key",
             UUID.randomUUID());

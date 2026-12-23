@@ -2,6 +2,7 @@ package com.meterengine.event.repository;
 
 import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.dto.EventScope;
 import com.meterengine.event.dto.EventTransactionKey;
 import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.global.clickhouse.ClickHouseRecord;
@@ -13,10 +14,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 // ClickHouse에는 고유 제약이 없어 넣기 전에 이미 있는지 찾는다.
 // 같은 transaction_id는 한 파티션에서 차례로 처리되므로(EventIngestMessage.key) 찾기와 넣기 사이에 같은 번호가 끼어들지 않는다.
-public class ClickHouseEventStore implements EventStore {
+public class ClickHouseEventStore implements EventStore, ReceivedEventCounts {
 
   private static final String EVENT_TABLE = "event";
   private static final DateTimeFormatter DATE_TIME_64 =
@@ -36,6 +38,16 @@ public class ClickHouseEventStore implements EventStore {
         )
         ARRAY JOIN organization_id, environment_scope_id, transaction_id
       )
+      """;
+
+  // 병합 전에는 같은 행이 둘 보일 수 있어 FINAL로 줄인 뒤 센다. 사용량 조회가 보는 건수와 같다.
+  private static final String COUNT_BY_SCOPE =
+      """
+      SELECT organization_id, environment_scope_id, count() AS events
+      FROM event FINAL
+      WHERE received_at >= {received_from:DateTime64(6, 'UTC')}
+        AND received_at < {received_before:DateTime64(6, 'UTC')}
+      GROUP BY organization_id, environment_scope_id
       """;
 
   private final ClickHouseGateway clickHouseGateway;
@@ -79,6 +91,23 @@ public class ClickHouseEventStore implements EventStore {
     }
     clickHouseGateway.insert(EVENT_TABLE, absent.stream().map(ClickHouseEventStore::row).toList());
     return absent.stream().map(ClickHouseEventStore::transactionKey).toList();
+  }
+
+  @Override
+  public Map<EventScope, Long> countByScope(Instant receivedFrom, Instant receivedBefore) {
+    return clickHouseGateway
+        .query(
+            COUNT_BY_SCOPE,
+            Map.of(
+                "received_from", dateTime64(receivedFrom),
+                "received_before", dateTime64(receivedBefore)),
+            record -> Map.entry(scope(record), record.integer("events")))
+        .stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  private static EventScope scope(ClickHouseRecord record) {
+    return new EventScope(record.uuid("organization_id"), record.uuid("environment_scope_id"));
   }
 
   private static EventTransactionKey transactionKey(EventMessageInsertion insertion) {

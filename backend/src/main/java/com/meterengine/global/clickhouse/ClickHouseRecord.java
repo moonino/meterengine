@@ -8,4 +8,6 @@ public interface ClickHouseRecord {
   UUID uuid(String column);
 
   String string(String column);
+
+  long integer(String column);
 }

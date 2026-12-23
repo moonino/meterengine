@@ -118,6 +118,11 @@ public class ClickHouseGateway implements AutoCloseable {
       public String string(String column) {
         return genericRecord.getString(column);
       }
+
+      @Override
+      public long integer(String column) {
+        return genericRecord.getLong(column);
+      }
     };
   }
 }

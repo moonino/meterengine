@@ -4,22 +4,26 @@ import com.meterengine.event.dto.Event;
 import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventInsertion;
 import com.meterengine.event.dto.EventMessageInsertion;
+import com.meterengine.event.dto.EventScope;
 import com.meterengine.event.dto.EventTransactionKey;
 import com.meterengine.event.service.EventSearch;
 import com.meterengine.global.security.BusinessEnvironmentContext;
 import com.meterengine.global.security.RequestIdentity;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public class EventRepository implements EventStore {
+public class EventRepository implements EventStore, ReceivedEventCounts {
 
   // 월 조회(month)가 네 자리 연도까지만 받아 그 밖의 달은 열 수 없다.
   public static final String OPENABLE_MONTH_CONDITION =
@@ -144,6 +148,29 @@ public class EventRepository implements EventStore {
         transactionKeys.stream().map(EventTransactionKey::organizationId).toArray(UUID[]::new),
         transactionKeys.stream().map(EventTransactionKey::environmentScopeId).toArray(UUID[]::new),
         transactionKeys.stream().map(EventTransactionKey::transactionId).toArray(String[]::new));
+  }
+
+  @Override
+  public Map<EventScope, Long> countByScope(Instant receivedFrom, Instant receivedBefore) {
+    return jdbcTemplate
+        .query(
+            """
+            SELECT organization_id, environment_scope_id, count(*) AS events
+            FROM event
+            WHERE received_at >= ? AND received_at < ?
+            GROUP BY organization_id, environment_scope_id
+            """,
+            (rs, rowNum) -> Map.entry(scope(rs), rs.getLong("events")),
+            OffsetDateTime.ofInstant(receivedFrom, ZoneOffset.UTC),
+            OffsetDateTime.ofInstant(receivedBefore, ZoneOffset.UTC))
+        .stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  private static EventScope scope(ResultSet rs) throws SQLException {
+    return new EventScope(
+        rs.getObject("organization_id", UUID.class),
+        rs.getObject("environment_scope_id", UUID.class));
   }
 
   private static EventTransactionKey transactionKey(ResultSet rs, int rowNum) throws SQLException {

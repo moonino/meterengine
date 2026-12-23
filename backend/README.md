@@ -92,6 +92,7 @@ docker build -t meterengine-backend .
 | `SPRING_DATASOURCE_PASSWORD` | DB 비밀번호 | 없음 |
 | `CLICKHOUSE_URL` | ClickHouse의 HTTP 주소 | `http://localhost:8123` |
 | `CLICKHOUSE_USERNAME`, `CLICKHOUSE_PASSWORD` | ClickHouse 계정 | 루트 `docker-compose.yml`의 clickhouse와 같은 값 |
+| `CLICKHOUSE_DATABASE` | 이벤트 표가 있는 ClickHouse 데이터베이스 | `default` |
 
 - `./gradlew bootRun`은 spring-boot-docker-compose가 커넥션을 만들어 주므로 datasource 변수를 주지 않아도 된다.
 - ClickHouse에는 전환 단계가 1 이상일 때만 붙는다. 단계가 0이면 ClickHouse가 없어도 서버가 뜨고 그대로 동작한다. 로컬에서 단계를 올려 보려면 `docker compose --profile clickhouse up -d`로 ClickHouse를 띄운다. 처음 뜰 때 `src/main/resources/clickhouse/event.sql`로 이벤트 표가 만들어진다.

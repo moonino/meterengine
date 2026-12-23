@@ -12,6 +12,7 @@ public class ClickHouseConfig {
     return ClickHouseGateway.connect(
         clickHouseProperties.url(),
         clickHouseProperties.username(),
-        clickHouseProperties.password());
+        clickHouseProperties.password(),
+        clickHouseProperties.database());
   }
 }

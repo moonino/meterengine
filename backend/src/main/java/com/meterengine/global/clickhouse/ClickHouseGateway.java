@@ -21,6 +21,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class ClickHouseGateway implements AutoCloseable {
 
   private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+  // ClickHouse가 처음부터 두는 데이터베이스의 이름이다.
+  private static final String SERVER_DEFAULT_DATABASE = "default";
 
   private final Client client;
 
@@ -29,11 +31,18 @@ public class ClickHouseGateway implements AutoCloseable {
   }
 
   public static ClickHouseGateway connect(String httpUrl, String username, String password) {
+    return connect(httpUrl, username, password, SERVER_DEFAULT_DATABASE);
+  }
+
+  // 이름만 쓴 표는 고른 데이터베이스에서 찾는다.
+  public static ClickHouseGateway connect(
+      String httpUrl, String username, String password, String database) {
     return new ClickHouseGateway(
         new Client.Builder()
             .addEndpoint(httpUrl)
             .setUsername(username)
             .setPassword(password)
+            .setDefaultDatabase(database)
             .build());
   }
 

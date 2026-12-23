@@ -7,6 +7,7 @@ GATEWAY_API_VERSION=v1.7.0
 TRAEFIK_CHART_VERSION=43.3.0
 METRICS_SERVER_CHART_VERSION=3.14.0
 ARGOCD_CHART_VERSION=10.20.13
+PROMETHEUS_STACK_CHART_VERSION=96.9.4
 WAIT=300s
 
 if ! kind get clusters | grep -qx "$CLUSTER_NAME"; then
@@ -29,6 +30,9 @@ helm upgrade --install metrics-server metrics-server --repo https://kubernetes-s
   -f "$KUBERNETES_HOME/ops/metrics-server-values.yaml" --wait --timeout "$WAIT"
 helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm --version "$ARGOCD_CHART_VERSION" \
   -n argocd --create-namespace -f "$KUBERNETES_HOME/ops/argocd-values.yaml" --wait --timeout "$WAIT"
+helm upgrade --install prometheus kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts \
+  --version "$PROMETHEUS_STACK_CHART_VERSION" -n monitoring --create-namespace \
+  -f "$KUBERNETES_HOME/ops/prometheus-values.yaml" --wait --timeout "$WAIT"
 
 "$KUBERNETES_HOME/scripts/build-image.sh"
 helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE"

@@ -9,11 +9,15 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class EventBackfillProgressRepository {
+
+  private static final String NOT_STARTED = "시작을 적지 않은 옮기기 작업의 진행을 읽었다";
+  private static final int EXPECTED_ROWS = 1;
 
   private final JdbcTemplate jdbcTemplate;
 
@@ -21,18 +25,26 @@ public class EventBackfillProgressRepository {
     this.jdbcTemplate = jdbcTemplate;
   }
 
-  // 적어 둔 줄이 있으면 그 끝과 자리를 그대로 돌려준다. 다시 돌 때 옮길 범위가 바뀌면 빠지는 이벤트가 생긴다.
-  public EventBackfillProgress startOrResume(Instant receivedEndAt) {
+  // 적어 둔 줄이 있으면 그대로 둔다. 다시 돌 때 옮길 범위가 바뀌면 빠지는 이벤트가 생긴다.
+  public void startIfAbsent(Instant receivedEndAt) {
     jdbcTemplate.update(
         "INSERT INTO event_backfill (received_end_at) VALUES (?) ON CONFLICT (id) DO NOTHING",
         OffsetDateTime.ofInstant(receivedEndAt, ZoneOffset.UTC));
-    return jdbcTemplate.queryForObject(
-        """
-        SELECT received_end_at, last_organization_id, last_environment_scope_id,
-               last_transaction_id, read_count, inserted_count, finished_at IS NOT NULL AS finished
-        FROM event_backfill
-        """,
-        EventBackfillProgressRepository::progress);
+  }
+
+  public EventBackfillProgress find() {
+    return jdbcTemplate
+        .query(
+            """
+            SELECT received_end_at, last_organization_id, last_environment_scope_id,
+                   last_transaction_id, read_count, inserted_count,
+                   finished_at IS NOT NULL AS finished
+            FROM event_backfill
+            """,
+            EventBackfillProgressRepository::progress)
+        .stream()
+        .findFirst()
+        .orElseThrow(() -> new EmptyResultDataAccessException(NOT_STARTED, EXPECTED_ROWS));
   }
 
   public void advance(EventTransactionKey lastKey, int readCount, int insertedCount) {

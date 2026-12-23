@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,45 +32,50 @@ class EventBackfillProgressRepositoryTest {
 
   @Test
   void 처음_시작하면_받은_시각의_끝을_적고_맨_앞에서_시작한다() {
-    EventBackfillProgress progress = eventBackfillProgressRepository.startOrResume(RECEIVED_END_AT);
+    eventBackfillProgressRepository.startIfAbsent(RECEIVED_END_AT);
 
-    assertThat(progress).isEqualTo(EventBackfillProgress.notStarted(RECEIVED_END_AT));
+    assertThat(eventBackfillProgressRepository.find())
+        .isEqualTo(EventBackfillProgress.notStarted(RECEIVED_END_AT));
   }
 
   @Test
-  void 다시_시작하면_적어_둔_끝과_자리에서_이어_간다() {
-    eventBackfillProgressRepository.startOrResume(RECEIVED_END_AT);
+  void 다시_시작해도_적어_둔_끝과_자리는_바뀌지_않는다() {
+    eventBackfillProgressRepository.startIfAbsent(RECEIVED_END_AT);
     eventBackfillProgressRepository.advance(LAST_KEY, 500, 480);
 
-    EventBackfillProgress resumed = eventBackfillProgressRepository.startOrResume(LATER);
+    eventBackfillProgressRepository.startIfAbsent(LATER);
 
+    EventBackfillProgress resumed = eventBackfillProgressRepository.find();
     assertThat(resumed.receivedEndAt()).isEqualTo(RECEIVED_END_AT);
     assertThat(resumed.lastKey()).contains(LAST_KEY);
   }
 
   @Test
   void 묶음을_옮길_때마다_읽은_건수와_넣은_건수를_더한다() {
-    eventBackfillProgressRepository.startOrResume(RECEIVED_END_AT);
+    eventBackfillProgressRepository.startIfAbsent(RECEIVED_END_AT);
     eventBackfillProgressRepository.advance(LAST_KEY, 500, 480);
     eventBackfillProgressRepository.advance(LAST_KEY, 300, 300);
 
-    EventBackfillProgress progress = eventBackfillProgressRepository.startOrResume(LATER);
+    EventBackfillProgress progress = eventBackfillProgressRepository.find();
 
     assertThat(progress.readCount()).isEqualTo(800);
     assertThat(progress.insertedCount()).isEqualTo(780);
   }
 
   @Test
-  void 끝났다고_적으면_다시_시작해도_끝난_것으로_읽는다() {
-    eventBackfillProgressRepository.startOrResume(RECEIVED_END_AT);
+  void 끝났다고_적으면_끝난_것으로_읽는다() {
+    eventBackfillProgressRepository.startIfAbsent(RECEIVED_END_AT);
+
     eventBackfillProgressRepository.finish();
 
-    assertThat(eventBackfillProgressRepository.startOrResume(LATER).finished()).isTrue();
+    assertThat(eventBackfillProgressRepository.find().finished()).isTrue();
   }
 
   @Test
-  void 시작하지_않은_작업은_끝나지_않은_것으로_읽는다() {
-    assertThat(eventBackfillProgressRepository.startOrResume(RECEIVED_END_AT).finished()).isFalse();
+  void 시작을_적지_않은_작업의_진행은_읽을_수_없다() {
+    assertThatThrownBy(() -> eventBackfillProgressRepository.find())
+        .isInstanceOf(EmptyResultDataAccessException.class)
+        .hasMessageContaining("시작을 적지 않은");
   }
 
   @Test

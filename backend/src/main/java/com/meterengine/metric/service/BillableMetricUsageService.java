@@ -11,7 +11,7 @@ import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.entity.MetricAggregation;
 import com.meterengine.metric.repository.BillableMetricPeriodRepository;
 import com.meterengine.metric.repository.BillableMetricRepository;
-import com.meterengine.metric.repository.BillableMetricUsageRepository;
+import com.meterengine.metric.repository.MetricUsageStore;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -28,20 +28,20 @@ public class BillableMetricUsageService {
 
   public static final ZoneId BILLING_ZONE = BillingMonth.ZONE;
 
-  private final BillableMetricUsageRepository billableMetricUsageRepository;
+  private final MetricUsageStore metricUsageStore;
   private final BillableMetricRepository billableMetricRepository;
   private final CustomerRepository customerRepository;
   private final BillableMetricPeriodRepository billableMetricPeriodRepository;
   private final Clock clock;
 
   BillableMetricUsageService(
-      BillableMetricUsageRepository billableMetricUsageRepository,
+      MetricUsageStore metricUsageStore,
       BillableMetricRepository billableMetricRepository,
       CustomerRepository customerRepository,
       BillableMetricPeriodRepository billableMetricPeriodRepository,
       Clock clock) {
     this.clock = clock;
-    this.billableMetricUsageRepository = billableMetricUsageRepository;
+    this.metricUsageStore = metricUsageStore;
     this.billableMetricRepository = billableMetricRepository;
     this.customerRepository = customerRepository;
     this.billableMetricPeriodRepository = billableMetricPeriodRepository;
@@ -150,8 +150,7 @@ public class BillableMetricUsageService {
     requireSupported(billableMetric);
 
     var quantities =
-        billableMetricUsageRepository.aggregate(
-            billableMetric, start, end, receivedBefore, customerIds);
+        metricUsageStore.aggregate(billableMetric, start, end, receivedBefore, customerIds);
     List<CustomerUsage> customerUsages =
         customers.stream()
             .map(

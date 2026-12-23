@@ -12,12 +12,13 @@ import static org.mockito.Mockito.when;
 
 import com.meterengine.customer.entity.Customer;
 import com.meterengine.customer.repository.CustomerRepository;
+import com.meterengine.metric.dto.AggregatedQuantities;
 import com.meterengine.metric.dto.BillableMetricUsage;
 import com.meterengine.metric.dto.CustomerUsage;
 import com.meterengine.metric.dto.DimensionUsage;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.repository.BillableMetricRepository;
-import com.meterengine.metric.repository.BillableMetricUsageRepository;
+import com.meterengine.metric.repository.MetricUsageStore;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -43,7 +44,7 @@ class BillableMetricUsageServiceTest {
   private static final Clock OCTOBER_26 =
       Clock.fixed(Instant.parse("2026-10-26T01:00:00Z"), ZoneOffset.UTC);
 
-  @Mock private BillableMetricUsageRepository billableMetricUsageRepository;
+  @Mock private MetricUsageStore metricUsageStore;
   @Mock private BillableMetricRepository billableMetricRepository;
   @Mock private CustomerRepository customerRepository;
   @Mock private com.meterengine.metric.repository.BillableMetricPeriodRepository periodRepository;
@@ -58,7 +59,7 @@ class BillableMetricUsageServiceTest {
   void setUp() {
     billableMetricUsageService =
         new BillableMetricUsageService(
-            billableMetricUsageRepository,
+            metricUsageStore,
             billableMetricRepository,
             customerRepository,
             periodRepository,
@@ -92,13 +93,12 @@ class BillableMetricUsageServiceTest {
         .thenReturn(List.of(billableMetric("token-usage", "token")));
     when(customerRepository.findByOrganizationIdOrderByNameAscIdAsc(ORGANIZATION_ID))
         .thenReturn(List.of());
-    when(billableMetricUsageRepository.aggregate(
-            any(BillableMetric.class), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(any(BillableMetric.class), any(), any(), any(), any()))
         .thenReturn(quantities(Map.of(), Map.of()));
 
     billableMetricUsageService.aggregate(ORGANIZATION_ID, YearMonth.of(2026, 10));
 
-    verify(billableMetricUsageRepository)
+    verify(metricUsageStore)
         .aggregate(
             any(BillableMetric.class),
             startCaptor.capture(),
@@ -117,13 +117,12 @@ class BillableMetricUsageServiceTest {
         .thenReturn(List.of(billableMetric("token-usage", "token")));
     when(customerRepository.findByOrganizationIdOrderByNameAscIdAsc(ORGANIZATION_ID))
         .thenReturn(List.of(new Customer(customerId, ORGANIZATION_ID, "아크메", null)));
-    when(billableMetricUsageRepository.aggregate(
-            any(BillableMetric.class), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(any(BillableMetric.class), any(), any(), any(), any()))
         .thenReturn(quantities(Map.of(), Map.of()));
 
     billableMetricUsageService.aggregate(ORGANIZATION_ID, AUGUST);
 
-    verify(billableMetricUsageRepository)
+    verify(metricUsageStore)
         .aggregate(
             argThat(metric -> "token".equals(metric.getTargetProperty())),
             startCaptor.capture(),
@@ -180,8 +179,7 @@ class BillableMetricUsageServiceTest {
             List.of(
                 new Customer(withEvents, ORGANIZATION_ID, "아크메", null),
                 new Customer(withoutEvents, ORGANIZATION_ID, "베타", null)));
-    when(billableMetricUsageRepository.aggregate(
-            any(BillableMetric.class), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(any(BillableMetric.class), any(), any(), any(), any()))
         .thenReturn(
             quantities(
                 Map.of(withEvents, baseDimensionUsage("1200")),
@@ -206,8 +204,7 @@ class BillableMetricUsageServiceTest {
         .thenReturn(List.of(billableMetric("token-usage", "token")));
     when(customerRepository.findByOrganizationIdOrderByNameAscIdAsc(ORGANIZATION_ID))
         .thenReturn(List.of(new Customer(customerId, ORGANIZATION_ID, "아크메", null)));
-    when(billableMetricUsageRepository.aggregate(
-            any(BillableMetric.class), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(any(BillableMetric.class), any(), any(), any(), any()))
         .thenReturn(
             quantities(
                 Map.of(customerId, baseDimensionUsage("800")),
@@ -233,12 +230,12 @@ class BillableMetricUsageServiceTest {
         .thenReturn(List.of(tokens, requests));
     when(customerRepository.findByOrganizationIdOrderByNameAscIdAsc(ORGANIZATION_ID))
         .thenReturn(List.of(new Customer(customerId, ORGANIZATION_ID, "아크메", null)));
-    when(billableMetricUsageRepository.aggregate(eq(tokens), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(eq(tokens), any(), any(), any(), any()))
         .thenReturn(
             quantities(
                 Map.of(customerId, baseDimensionUsage("1200")),
                 Map.of(customerId, List.of(baseDimensionUsage("1200")))));
-    when(billableMetricUsageRepository.aggregate(eq(requests), any(), any(), any(), any()))
+    when(metricUsageStore.aggregate(eq(requests), any(), any(), any(), any()))
         .thenReturn(
             quantities(
                 Map.of(customerId, baseDimensionUsage("7")),
@@ -263,7 +260,7 @@ class BillableMetricUsageServiceTest {
 
     assertThat(billableMetricUsageService.aggregate(ORGANIZATION_ID, AUGUST)).isEmpty();
 
-    verifyNoInteractions(customerRepository, billableMetricUsageRepository);
+    verifyNoInteractions(customerRepository, metricUsageStore);
   }
 
   @Test
@@ -287,7 +284,7 @@ class BillableMetricUsageServiceTest {
         .hasMessageContaining("api-calls")
         .hasMessageContaining("COUNT");
 
-    verify(billableMetricUsageRepository, never()).aggregate(any(), any(), any(), any(), any());
+    verify(metricUsageStore, never()).aggregate(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -310,14 +307,13 @@ class BillableMetricUsageServiceTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("target_property");
 
-    verify(billableMetricUsageRepository, never()).aggregate(any(), any(), any(), any(), any());
+    verify(metricUsageStore, never()).aggregate(any(), any(), any(), any(), any());
   }
 
-  private static BillableMetricUsageRepository.AggregatedQuantities quantities(
+  private static AggregatedQuantities quantities(
       Map<UUID, DimensionUsage> totalByCustomerId,
       Map<UUID, List<DimensionUsage>> dimensionUsagesByCustomerId) {
-    return new BillableMetricUsageRepository.AggregatedQuantities(
-        totalByCustomerId, dimensionUsagesByCustomerId);
+    return new AggregatedQuantities(totalByCustomerId, dimensionUsagesByCustomerId);
   }
 
   private static DimensionUsage baseDimensionUsage(String quantity) {

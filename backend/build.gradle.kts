@@ -36,6 +36,7 @@ dependencies {
 	implementation(libs.aws.sdk.sesv2) { exclude(group = "software.amazon.awssdk", module = "netty-nio-client") }
 	implementation(libs.aws.sdk.s3) { exclude(group = "software.amazon.awssdk", module = "netty-nio-client") }
 	implementation("org.flywaydb:flyway-database-postgresql")
+	implementation(libs.clickhouse.client.v2)
 	developmentOnly("org.springframework.boot:spring-boot-docker-compose")
 	// 우리 코드가 부르는 API가 없어 runtimeOnly다. actuator가 클래스패스에서 감지해
 	// /actuator/prometheus를 만든다. 노출 범위는 application.properties가 정한다 (MS2-168).
@@ -51,6 +52,7 @@ dependencies {
 	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
 	testImplementation("org.testcontainers:testcontainers-kafka")
 	testImplementation("org.testcontainers:testcontainers-postgresql")
+	testImplementation("org.testcontainers:testcontainers-clickhouse")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	testImplementation(libs.archunit.junit6)
 }

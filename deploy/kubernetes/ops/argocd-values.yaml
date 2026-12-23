@@ -20,14 +20,17 @@ controller:
   resources:
     requests: { cpu: 100m, memory: 384Mi }
     limits: { memory: 384Mi }
+# 노드에 옛 파드와 새 파드가 함께 뜰 자리가 없다. 옛 파드를 먼저 내린다.
 repoServer:
-  resources:
-    requests: { cpu: 50m, memory: 256Mi }
-    limits: { memory: 256Mi }
-server:
+  deploymentStrategy: { type: Recreate }
   resources:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 192Mi }
+server:
+  deploymentStrategy: { type: Recreate }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 128Mi }
 redis:
   resources:
     requests: { cpu: 20m, memory: 64Mi }

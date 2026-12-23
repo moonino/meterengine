@@ -21,16 +21,21 @@
 | consumer | Deployment | 1 | CPU 2, 메모리 768Mi | Kafka를 읽어 저장한다. Service가 없다 |
 | postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
 | kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
+| clickhouse | ClickHouseInstallation | 1 | CPU 2, 메모리 3Gi | ClickHouse 26.8 한 대, 볼륨 20Gi. 이벤트 표만 있고 앱은 아직 쓰지 않는다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
-| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 896Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
+| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
 | prometheus | 차트 | Prometheus, Grafana, 오퍼레이터, kube-state-metrics 하나씩. node-exporter는 노드마다 | 메모리 합 1,376Mi | 노드와 파드의 지표를 이틀 치 쌓아 두고 그래프로 본다. node-exporter 말고는 ops 노드에 뜬다 |
+| clickhouse-operator | 차트 | 1 | 메모리 128Mi | `ClickHouseInstallation`을 보고 ClickHouse의 StatefulSet, Service, 설정을 만든다(Altinity). ops 노드에 뜬다 |
 
 - backend의 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 저장소의 한도는 제 노드에 들어가게 줄였다. 메모리는 요청과 한도를 같게 둔다.
 - 같은 역할의 파드는 앱 노드 두 대에 나뉘어 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
 - 입구의 규칙은 팀 AWS 환경의 로드 밸런서 규칙과 같다. 이벤트를 받는 두 주소의 POST만 ingest로 가고, 같은 주소의 조회와 나머지 `/v1`은 api로 간다. `/actuator`는 열지 않는다.
 - Kafka는 브로커 세 대가 컨트롤러를 겸한다(KRaft). 토픽은 복제 3이고 복제본 둘에 쓰여야 받은 것으로 친다. 한 대가 죽어도 수집은 계속된다. 잰 값은 [`measurements/broker-failure/README.md`](../../measurements/broker-failure/README.md)에 있다.
   - 브로커 수를 바꾸면 Kafka의 StatefulSet과 볼륨을 지우고 다시 만든다. 정족수의 구성원을 띄운 뒤에 바꿀 수 없다.
+- ClickHouse는 한 대다. 복제가 없어 Keeper를 두지 않는다. StatefulSet을 직접 적지 않고 `infra/clickhouse.yaml`의 `ClickHouseInstallation`을 운영 도구가 읽어 만든다.
+  - 앱은 Service `clickhouse`의 8123(HTTP)으로 `clickhouse` Secret의 계정을 써서 들어온다. 기본 계정(`default`)은 ClickHouse 파드 안에서만 쓸 수 있다.
+  - 이벤트 표는 `scripts/up.sh`가 [`backend/src/main/resources/clickhouse/event.sql`](../../backend/src/main/resources/clickhouse/event.sql)로 만든다. backend의 시험이 쓰는 것과 같은 파일이다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -43,8 +48,8 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | app | 2 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium | ingest, api, consumer, traefik |
 | db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
 | kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka 브로커 하나씩 |
-| clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | 아직 비어 있다 |
-| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana |
+| clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | clickhouse |
+| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana, clickhouse-operator |
 
 - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
 - 노드마다 `meterengine/node` 라벨에 역할이 있다. app이 아닌 노드는 같은 키의 taint로 막아 제 역할의 파드만 받는다.
@@ -58,11 +63,12 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | --- | --- |
 | `kind/cluster.yaml` | control-plane의 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
 | `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 역할마다 정한 수와 크기로 자른다. 수와 크기는 이 파일의 상수다 |
-| `infra/` | 네임스페이스, PostgreSQL, Kafka |
+| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
 | `ops/prometheus-values.yaml` | kube-prometheus-stack 차트에 주는 값 |
+| `ops/clickhouse-operator-values.yaml` | Altinity clickhouse-operator 차트에 주는 값 |
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
@@ -73,7 +79,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 
 - Docker(메모리 24GB), kind, kubectl, helm.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
-- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
+- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack, clickhouse-operator 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
 
 ## 띄우기
 
@@ -96,6 +102,15 @@ kubectl top nodes
 
 - `kubectl top`은 metrics-server가 15초마다 걷은 값을 보여 준다. 부하 중의 기록은 [`measurements/node-usage`](../../measurements/node-usage/README.md)의 스크립트로 남긴다.
 
+## ClickHouse에 질의하기
+
+```
+source deploy/kubernetes/scripts/env.sh
+kubectl -n meterengine exec -it chi-meterengine-events-0-0-0 -c clickhouse -- clickhouse-client
+```
+
+- 파드 안에서는 기본 계정으로 비밀번호 없이 들어간다.
+
 ## 지표를 그래프로 보기
 
 ```
@@ -108,7 +123,7 @@ kubectl -n monitoring get secret prometheus-grafana -o jsonpath='{.data.admin-pa
 - 끈 것: Alertmanager(알림을 받을 곳이 없다), API 서버와 컨트롤 플레인 구성 요소의 지표.
 - ops 노드는 메모리 요청 합이 파드 몫의 95%다. 도구를 더 올리려면 먼저 한도를 다시 나눈다.
 
-![ops 노드의 도구별 메모리와 한도](../../docs/transition/2026-12-21/figures/day3-ops-memory.png)
+![ops 노드의 도구별 메모리와 한도](../../docs/transition/2026-12-23/figures/day4-ops-memory.png)
 
 ## Argo CD 화면 보기
 
@@ -146,5 +161,6 @@ deploy/kubernetes/scripts/down.sh
 
 ## 아직 없는 것
 
+- backend가 ClickHouse에 쓰고 읽는 것(표만 만들어 두었다), ClickHouse의 지표를 Prometheus로 걷는 것.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

@@ -1,0 +1,21 @@
+# ClickHouseInstallation을 보고 ClickHouse의 StatefulSet, Service, 설정을 만들어 주는 운영 도구다(Altinity clickhouse-operator).
+# 운영 도구 노드에만 뜬다.
+nodeSelector:
+  meterengine/node: ops
+tolerations:
+  - { key: meterengine/node, value: ops, effect: NoSchedule }
+# 저장소를 두는 네임스페이스만 본다
+watchNamespaces: ["meterengine"]
+operator:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 128Mi }
+# ClickHouse의 지표를 Prometheus 형식으로 바꿔 주는 곁 컨테이너다. 운영 도구 노드에 자리가 없어 끈다.
+metrics:
+  enabled: false
+# 설치할 때 CRD를 넣는 작업도 일반 노드가 아닌 운영 도구 노드에서 돈다. 모든 worker에 taint가 있다.
+crdHook:
+  nodeSelector:
+    meterengine/node: ops
+  tolerations:
+    - { key: meterengine/node, value: ops, effect: NoSchedule }

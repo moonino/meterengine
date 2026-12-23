@@ -22,6 +22,7 @@ measurements/number-extraction/scripts/hard-values.sh
 - `extraction-cost.sh`는 ClickHouse에 데이터베이스 `number_extraction_probe`를 만들어 `event`를 복사하고, 끝나면(도중에 멈춰도) 지운다. `event` 표와 PostgreSQL은 읽기만 한다.
 - 조회는 한 고객사의 한 달 `llm_request` 이벤트에서 고객과 `model` 조합마다, 그리고 고객마다 `input_tokens`의 합을 내는 것이다. PostgreSQL에는 운영 코드(`BillableMetricUsageRepository`)가 합을 낼 때 보내는 SQL과 같은 꼴을 보낸다.
 - ClickHouse의 조회는 방법마다 일곱 번, PostgreSQL은 세 번 보낸다. 중복은 `FINAL`로 거른다.
+- 재는 조회에는 `max_threads_min_free_memory_per_thread = 0`을 붙인다. ClickHouse가 남은 메모리에 따라 조회 스레드를 2개에서 1개로 줄여 같은 조회가 두 값을 오가기 때문이다. 찾은 과정은 [`sort-key`](../sort-key/README.md)의 "조회 스레드 수"에 있다.
 - `hard-values.sh`는 표를 만들지 않는다. 속성 글자를 조회에 직접 넣는다.
 
 견준 방법
@@ -51,6 +52,7 @@ measurements/number-extraction/scripts/hard-values.sh
 
 - 네 방법 모두 PostgreSQL과 답이 같다. 클러스터의 값이 작은 정수뿐이어서다. 방법을 가르는 것은 아래의 까다로운 값이다.
 - 방법 사이의 차이는 0.13초 안이다. PostgreSQL과의 차이(1.0초 이상)에 견주면 작다.
+- 위의 값은 조회 스레드가 2개일 때다. 스레드를 고정한 뒤 다시 세 번 재도 같았다(JSON 함수 295, 289, 288ms). 스레드가 1개로 줄어든 상태에서는 JSON 함수 500ms, 글자 그대로 284ms, 꺼내 둔 글자 349ms, 꺼내 둔 십진수 312ms였다(한 번).
 - 열의 크기(압축): `properties` 25.1MiB, 꺼내 둔 글자 15.6MiB, 꺼내 둔 십진수 35.9MiB. 표 전체는 47.6MiB다.
 - PostgreSQL의 SQL에서 속성 값 조합을 만드는 부분을 `jsonb_build_object`로 줄이면 0.68초가 된다. 운영 코드의 꼴로 재야 한다.
 

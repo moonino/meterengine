@@ -9,6 +9,7 @@
 - name: SPRING_DATASOURCE_PASSWORD
   valueFrom: { secretKeyRef: { name: {{ .root.Values.database.secretName }}, key: password } }
 - { name: CLICKHOUSE_URL, value: {{ .root.Values.clickhouse.url | quote }} }
+- { name: CLICKHOUSE_DATABASE, value: {{ .root.Values.clickhouse.database | quote }} }
 - name: CLICKHOUSE_USERNAME
   valueFrom: { secretKeyRef: { name: {{ .root.Values.clickhouse.secretName }}, key: username } }
 - name: CLICKHOUSE_PASSWORD

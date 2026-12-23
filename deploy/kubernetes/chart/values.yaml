@@ -39,6 +39,7 @@ database:
 # 전환 단계가 1 이상일 때만 붙는다
 clickhouse:
   url: http://clickhouse:8123
+  database: default
   secretName: clickhouse
 kafka:
   bootstrapServers: kafka:9092

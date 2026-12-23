@@ -1,0 +1,59 @@
+package com.meterengine.metric.repository;
+
+import com.meterengine.metric.dto.UsageDifference;
+import com.meterengine.metric.entity.BillableMetric;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+// 그림자 조회의 결과를 남긴다. 읽는 곳을 옮겨도 되는지는 다름과 실패가 0인 구간으로 판단한다.
+public class ShadowReadRecorder {
+
+  static final String SHADOW_READ_COUNTER_NAME = "meterengine.metric.usage.shadow.read";
+  static final String RESULT_TAG = "result";
+  static final String SAME = "same";
+  static final String DIFFERENT = "different";
+  static final String FAILED = "failed";
+  // 고객이 많은 지표가 통째로 갈리면 줄이 수천 개다. 어디서 갈렸는지 찾기 시작할 만큼만 로그에 둔다.
+  private static final int LOGGED_DIFFERENCES = 10;
+
+  private static final Logger logger = LoggerFactory.getLogger(ShadowReadRecorder.class);
+
+  private final Counter same;
+  private final Counter different;
+  private final Counter failed;
+
+  public ShadowReadRecorder(MeterRegistry meterRegistry) {
+    this.same = counterOf(meterRegistry, SAME);
+    this.different = counterOf(meterRegistry, DIFFERENT);
+    this.failed = counterOf(meterRegistry, FAILED);
+  }
+
+  public void recordComparison(BillableMetric metric, List<UsageDifference> differences) {
+    if (differences.isEmpty()) {
+      same.increment();
+      return;
+    }
+    different.increment();
+    logger.warn(
+        "그림자 조회가 다르다. 지표 {} 다른 줄 {}개, 앞의 {}개: {}",
+        metric.getId(),
+        differences.size(),
+        Math.min(differences.size(), LOGGED_DIFFERENCES),
+        differences.stream().limit(LOGGED_DIFFERENCES).toList());
+  }
+
+  public void recordFailure(BillableMetric metric, RuntimeException shadowFailure) {
+    failed.increment();
+    logger.warn("그림자 조회를 견주지 못했다. 지표 {}", metric.getId(), shadowFailure);
+  }
+
+  private static Counter counterOf(MeterRegistry meterRegistry, String result) {
+    return Counter.builder(SHADOW_READ_COUNTER_NAME)
+        .description("그림자 조회 한 번을 기준 저장소의 집계와 견준 결과")
+        .tag(RESULT_TAG, result)
+        .register(meterRegistry);
+  }
+}

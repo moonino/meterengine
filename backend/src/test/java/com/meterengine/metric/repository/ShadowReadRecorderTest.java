@@ -1,0 +1,52 @@
+package com.meterengine.metric.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import com.meterengine.metric.dto.UsageDifference;
+import com.meterengine.metric.entity.BillableMetric;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class ShadowReadRecorderTest {
+
+  private static final UsageDifference DIFFERENCE =
+      new UsageDifference(UUID.randomUUID(), UsageComparison.CUSTOMER_TOTAL, "30", "31");
+
+  private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+  private final ShadowReadRecorder recorder = new ShadowReadRecorder(meterRegistry);
+  private final BillableMetric metric = mock(BillableMetric.class);
+
+  @Test
+  void 다른_줄이_없는_조회는_같음으로_센다() {
+    recorder.recordComparison(metric, List.of());
+
+    assertThat(countOf(ShadowReadRecorder.SAME)).isEqualTo(1);
+    assertThat(countOf(ShadowReadRecorder.DIFFERENT)).isZero();
+  }
+
+  @Test
+  void 다른_줄이_있는_조회는_줄_수와_무관하게_다름_한_번으로_센다() {
+    recorder.recordComparison(metric, List.of(DIFFERENCE, DIFFERENCE));
+
+    assertThat(countOf(ShadowReadRecorder.DIFFERENT)).isEqualTo(1);
+    assertThat(countOf(ShadowReadRecorder.SAME)).isZero();
+  }
+
+  @Test
+  void 견주지_못한_조회는_실패로_센다() {
+    recorder.recordFailure(metric, new IllegalStateException("ClickHouse가 답하지 않는다"));
+
+    assertThat(countOf(ShadowReadRecorder.FAILED)).isEqualTo(1);
+  }
+
+  private double countOf(String result) {
+    return meterRegistry
+        .get(ShadowReadRecorder.SHADOW_READ_COUNTER_NAME)
+        .tag(ShadowReadRecorder.RESULT_TAG, result)
+        .counter()
+        .count();
+  }
+}

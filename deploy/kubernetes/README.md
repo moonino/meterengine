@@ -70,7 +70,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
 | `ops/prometheus-values.yaml` | kube-prometheus-stack 차트에 주는 값 |
 | `ops/clickhouse-operator-values.yaml` | Altinity clickhouse-operator 차트에 주는 값 |
-| `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute |
+| `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute, 이벤트를 옮기는 Job(꺼 둔다) |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
 | `scripts/build-image.sh` | 차트의 `image.tag`가 가리키는 커밋으로 이미지를 만들어 노드에 싣는다 |
@@ -153,6 +153,33 @@ helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values
 - 파드는 하나씩 바뀐다. 새 파드가 준비된 뒤에 옛 파드가 내려간다(`maxSurge: 1`, `maxUnavailable: 0`).
 - 되돌릴 때는 `image.tag`를 앞의 커밋으로 돌리고 같은 명령을 실행한다.
 
+## 이미 쌓인 이벤트를 ClickHouse로 옮기기
+
+이중 쓰기를 켜기 전에 PostgreSQL에 쌓인 이벤트를 옮기는 Job이다. 같은 backend 이미지를 역할 `backfill`로 띄운다.
+
+1. 전환 단계를 1(이중 쓰기)로 바꾸고 30초 넘게 기다린다.
+2. Job을 켠다.
+
+```
+source deploy/kubernetes/scripts/env.sh
+helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values --set backfill.enabled=true
+kubectl -n meterengine logs -f job/event-backfill
+```
+
+3. 어디까지 옮겼는지 본다. `read_count`에서 `inserted_count`를 뺀 것이 이미 있어서 넣지 않은 건수다.
+
+```
+kubectl -n meterengine exec postgres-0 -- psql -U meterengine -d meterengine -c "SELECT * FROM event_backfill"
+```
+
+- 단계가 0이거나 바꾼 지 30초가 안 됐으면 Job이 옮기지 않고 실패로 끝난다. 그 사이에 받은 이벤트가 빠지지 않게 하려는 것이다.
+- 처음 시작한 시각을 `received_end_at`에 적고 그보다 앞에 받은 이벤트만 옮긴다. 그 뒤에 받은 것은 이중 쓰기가 넣는다.
+- 기본 키 차례로 `backfill.batchSize`건씩 읽어 넣고 `backfill.pause`만큼 쉰다. 두 값이 옮기는 속도를 정한다.
+- 파드가 죽으면 Job이 새 파드로 다시 돌리고(`backfill.backoffLimit`번까지) 적어 둔 자리 다음부터 이어 간다. 마지막 묶음은 다시 읽을 수 있는데 이미 있는 이벤트는 넣지 않는다.
+- 속도를 바꾸려면 `--set backfill.enabled=true`를 뺀 명령으로 Job을 지우고 값을 바꿔 다시 켠다. Job의 파드 틀은 만든 뒤에 고칠 수 없다.
+- 다 옮기면 `finished_at`이 차고 파드가 Completed로 끝난다. 그 뒤에 다시 켜도 아무것도 넣지 않는다.
+- 두 저장소가 같은지는 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)의 대조 스크립트로 본다.
+
 ## 지우기
 
 ```
@@ -163,6 +190,7 @@ deploy/kubernetes/scripts/down.sh
 
 ## 아직 없는 것
 
-- backend가 ClickHouse에서 읽는 것, 이미 쌓인 이벤트를 ClickHouse로 옮기는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
+- backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
+- 이미 쌓인 이벤트를 옮기는 Job은 있지만 이 클러스터에서 아직 돌리지 않았다. ClickHouse에는 이중 쓰기를 켠 동안 받은 이벤트만 있다.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

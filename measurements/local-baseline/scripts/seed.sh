@@ -11,12 +11,8 @@ TOTAL_EVENTS="$2"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 STORE_WAIT_SECONDS=1800
 
-source "$HERE/scripts/target.sh"
-
-event_count() {
-  docker compose -f "$HERE/compose.yml" exec -T postgres \
-    psql -U meterengine -d meterengine -Atc 'SELECT count(*) FROM event'
-}
+# 다른 환경에 넣을 때는 그 환경의 주소, 키, event_count를 담은 파일을 TARGET으로 준다.
+source "${TARGET:-$HERE/scripts/target.sh}"
 
 expected=$(( $(event_count) + TOTAL_EVENTS ))
 mkdir -p "$HERE/k6/results"

@@ -2,13 +2,16 @@
 STAGE_METRIC=meterengine_event_store_stage
 STAGE_TIMEOUT_SECONDS=60
 CLICKHOUSE_POD=chi-meterengine-events-0-0-0
+# 복사본을 볼 때는 두 이름을 바꿔 준다(measurements/backfill/README.md).
+POSTGRES_DATABASE="${POSTGRES_DATABASE:-meterengine}"
+CLICKHOUSE_DATABASE="${CLICKHOUSE_DATABASE:-default}"
 
 postgres() {
-  kubectl -n "$NAMESPACE" exec postgres-0 -- psql -U meterengine -d meterengine -Atc "$1"
+  kubectl -n "$NAMESPACE" exec postgres-0 -- psql -U meterengine -d "$POSTGRES_DATABASE" -Atc "$1"
 }
 
 clickhouse() {
-  kubectl -n "$NAMESPACE" exec "$CLICKHOUSE_POD" -c clickhouse -- clickhouse-client -q "$1"
+  kubectl -n "$NAMESPACE" exec "$CLICKHOUSE_POD" -c clickhouse -- clickhouse-client --database "$CLICKHOUSE_DATABASE" -q "$1"
 }
 
 backend_pods() {

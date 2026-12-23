@@ -1,0 +1,66 @@
+# 노트북 전용 값이다. 운영 비밀값을 이렇게 두지 않는다.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: clickhouse
+  namespace: meterengine
+stringData:
+  username: meterengine
+  password: meterengine
+---
+# 운영 도구(Altinity clickhouse-operator)가 이 정의를 보고 StatefulSet, Service, 설정을 만든다.
+apiVersion: clickhouse.altinity.com/v1
+kind: ClickHouseInstallation
+metadata:
+  name: meterengine
+  namespace: meterengine
+spec:
+  defaults:
+    templates:
+      podTemplate: clickhouse
+      dataVolumeClaimTemplate: data
+      serviceTemplate: clickhouse
+  configuration:
+    users:
+      # 기본 계정(default)은 파드 안에서만 쓸 수 있다. 앱은 이 계정으로 들어온다.
+      meterengine/password:
+        valueFrom:
+          secretKeyRef: { name: clickhouse, key: password }
+      meterengine/networks/ip: "::/0"
+    clusters:
+      # 기획서대로 한 대로 시작한다. 복제가 없어 Keeper도 두지 않는다.
+      - name: events
+        layout:
+          shardsCount: 1
+          replicasCount: 1
+  templates:
+    serviceTemplates:
+      # 기본값은 LoadBalancer다. 클러스터 안에서만 쓴다.
+      - name: clickhouse
+        generateName: clickhouse
+        spec:
+          type: ClusterIP
+          ports:
+            - { name: http, port: 8123 }
+            - { name: tcp, port: 9000 }
+    podTemplates:
+      - name: clickhouse
+        spec:
+          # ClickHouse 전용 노드에만 뜬다. 그 노드는 다른 파드를 받지 않는다.
+          nodeSelector: { meterengine/node: clickhouse }
+          tolerations:
+            - { key: meterengine/node, value: clickhouse, effect: NoSchedule }
+          containers:
+            - name: clickhouse
+              image: clickhouse/clickhouse-server:26.8
+              # PostgreSQL과 같은 크기다. 노드(4GiB)에서 kubelet 몫을 뺀 3.5Gi 안에 들게 한다
+              resources:
+                requests: { cpu: "1", memory: 3Gi }
+                limits: { cpu: "2", memory: 3Gi }
+    volumeClaimTemplates:
+      - name: data
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 20Gi

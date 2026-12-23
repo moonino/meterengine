@@ -23,6 +23,7 @@
 | kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
+| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 1,024Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
 
 - backend의 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 저장소의 한도는 제 노드에 들어가게 줄였다. 메모리는 요청과 한도를 같게 둔다.
 - 같은 역할의 파드는 앱 노드 두 대에 나뉘어 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
@@ -42,7 +43,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
 | kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka 브로커 하나씩 |
 | clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | 아직 비어 있다 |
-| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server |
+| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD |
 
 - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
 - 노드마다 `meterengine/node` 라벨에 역할이 있다. app이 아닌 노드는 같은 키의 taint로 막아 제 역할의 파드만 받는다.
@@ -59,6 +60,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `infra/` | 네임스페이스, PostgreSQL, Kafka |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
+| `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
@@ -69,7 +71,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 
 - Docker(메모리 24GB), kind, kubectl, helm.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
-- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
+- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
 
 ## 띄우기
 
@@ -91,6 +93,18 @@ kubectl top nodes
 ```
 
 - `kubectl top`은 metrics-server가 15초마다 걷은 값을 보여 준다. 부하 중의 기록은 [`measurements/node-usage`](../../measurements/node-usage/README.md)의 스크립트로 남긴다.
+
+## Argo CD 화면 보기
+
+입구를 열지 않았다. 포트 포워드로 본다.
+
+```
+kubectl -n argocd port-forward svc/argocd-server 18081:80
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+```
+
+- `http://localhost:18081`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 비밀번호는 설치할 때 클러스터 안에서 만들어진 값이다.
+- 아직 Argo CD가 맡은 배포는 없다. backend는 지금처럼 `helm upgrade`로 올린다.
 
 ## 새 판 올리기
 
@@ -116,5 +130,5 @@ deploy/kubernetes/scripts/down.sh
 
 ## 아직 없는 것
 
-- Git의 변경을 보고 스스로 배포하는 것(Argo CD), 파드 자동 확장, TLS, 지표를 쌓아 두고 보는 것(Prometheus와 Grafana).
+- Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, 지표를 쌓아 두고 보는 것(Prometheus와 Grafana).
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

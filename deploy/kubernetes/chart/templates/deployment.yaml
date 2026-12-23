@@ -52,25 +52,7 @@ spec:
             - name: http
               containerPort: 8080
           env:
-            - { name: METERENGINE_ROLE, value: {{ $role | quote }} }
-            # 로컬 시드(데모 도입사, 과금 미터, 단가, 키)를 넣으려고 local 프로파일로 띄운다
-            - { name: SPRING_PROFILES_ACTIVE, value: local }
-            - { name: SPRING_DATASOURCE_URL, value: {{ $.Values.database.url | quote }} }
-            - name: SPRING_DATASOURCE_USERNAME
-              valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: username } }
-            - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: password } }
-            - { name: CLICKHOUSE_URL, value: {{ $.Values.clickhouse.url | quote }} }
-            - name: CLICKHOUSE_USERNAME
-              valueFrom: { secretKeyRef: { name: {{ $.Values.clickhouse.secretName }}, key: username } }
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom: { secretKeyRef: { name: {{ $.Values.clickhouse.secretName }}, key: password } }
-            - { name: EVENT_WRITE_PATH, value: kafka }
-            - { name: KAFKA_BOOTSTRAP_SERVERS, value: {{ $.Values.kafka.bootstrapServers | quote }} }
-            - { name: KAFKA_CREATE_TOPICS, value: "true" }
-            - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: {{ $.Values.kafka.topicReplicas | quote }} }
-            - { name: API_KEY_TEST_RATE_LIMIT_PER_MINUTE, value: {{ $.Values.apiKeyTestRateLimitPerMinute | quote }} }
-            - { name: JAVA_TOOL_OPTIONS, value: {{ $.Values.javaToolOptions | quote }} }
+            {{- include "meterengine.backendEnv" (dict "root" $ "role" $role) | nindent 12 }}
           {{- if $.Values.probes.enabled }}
           # Java가 다 뜰 때까지 아래 두 확인을 미룬다
           startupProbe:

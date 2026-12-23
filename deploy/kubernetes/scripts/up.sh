@@ -44,7 +44,8 @@ helm upgrade --install prometheus kube-prometheus-stack --repo https://prometheu
   -f "$KUBERNETES_HOME/ops/prometheus-values.yaml" --wait --timeout "$WAIT"
 
 "$KUBERNETES_HOME/scripts/build-image.sh"
-helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE"
+# 측정 스크립트가 --set으로 준 값이 남아 있으면 helm이 그대로 다시 쓴다. 차트에 적힌 값으로 올린다.
+helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE" --reset-values
 for role in api ingest consumer; do
   kubectl -n "$NAMESPACE" rollout status "deployment/$role" --timeout="$WAIT"
 done

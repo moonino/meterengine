@@ -36,6 +36,7 @@
 - ClickHouse는 한 대다. 복제가 없어 Keeper를 두지 않는다. StatefulSet을 직접 적지 않고 `infra/clickhouse.yaml`의 `ClickHouseInstallation`을 운영 도구가 읽어 만든다.
   - 앱은 Service `clickhouse`의 8123(HTTP)으로 `clickhouse` Secret의 계정을 써서 들어온다. 기본 계정(`default`)은 ClickHouse 파드 안에서만 쓸 수 있다.
   - 이벤트 표는 `scripts/up.sh`가 [`backend/src/main/resources/clickhouse/event.sql`](../../backend/src/main/resources/clickhouse/event.sql)로 만든다. backend의 시험이 쓰는 것과 같은 파일이다.
+  - 전환 단계가 1이면 consumer가 이벤트를 여기에도 쓴다. 부하 중에 켜고 잰 값은 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)에 있다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -145,9 +146,10 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 ```
 deploy/kubernetes/scripts/build-image.sh
 source deploy/kubernetes/scripts/env.sh
-helm upgrade meterengine deploy/kubernetes/chart -n meterengine
+helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values
 ```
 
+- `--reset-values`를 빼면 helm이 앞에서 `--set`으로 준 값(측정 스크립트가 준 태그 같은 것)을 그대로 다시 써서 `image.tag`를 바꿔도 옛 판이 남는다.
 - 파드는 하나씩 바뀐다. 새 파드가 준비된 뒤에 옛 파드가 내려간다(`maxSurge: 1`, `maxUnavailable: 0`).
 - 되돌릴 때는 `image.tag`를 앞의 커밋으로 돌리고 같은 명령을 실행한다.
 

@@ -100,6 +100,6 @@ kubectl -n "$NAMESPACE" delete "$JOB" --wait >/dev/null
 rows=$(copy_clickhouse 'SELECT count() FROM event')
 keys=$(copy_clickhouse 'SELECT uniqExact(organization_id, environment_scope_id, transaction_id) FROM event')
 echo "옮긴 뒤: PostgreSQL 복사본 $(copy_postgres 'SELECT count(*) FROM event'), ClickHouse 복사본 행 $rows, 키 $keys, 겹쳐 들어간 행 $((rows - keys))"
-echo "ClickHouse 복사본의 조각과 크기: $(copy_clickhouse "SELECT count(), formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE database = '$COPY_CLICKHOUSE_DATABASE' AND table = 'event' AND active" | tr '\t' ' ')"
+echo "ClickHouse 복사본의 파트와 크기: $(copy_clickhouse "SELECT count(), formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE database = '$COPY_CLICKHOUSE_DATABASE' AND table = 'event' AND active" | tr '\t' ' ')"
 POSTGRES_DATABASE="$COPY_POSTGRES_DATABASE" CLICKHOUSE_DATABASE="$COPY_CLICKHOUSE_DATABASE" \
   "$DUAL_WRITE_SCRIPTS/compare-stores.sh" "$BEFORE_EVERY_EVENT" "$(postgres "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")"

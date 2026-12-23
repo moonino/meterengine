@@ -60,6 +60,11 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: username } }
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $.Values.database.secretName }}, key: password } }
+            - { name: CLICKHOUSE_URL, value: {{ $.Values.clickhouse.url | quote }} }
+            - name: CLICKHOUSE_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $.Values.clickhouse.secretName }}, key: username } }
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $.Values.clickhouse.secretName }}, key: password } }
             - { name: EVENT_WRITE_PATH, value: kafka }
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: {{ $.Values.kafka.bootstrapServers | quote }} }
             - { name: KAFKA_CREATE_TOPICS, value: "true" }

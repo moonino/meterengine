@@ -47,5 +47,25 @@ services:
     ports:
       - "9092:9092"
 
+  # 이벤트 저장소를 옮기는 단계를 켤 때만 쓴다. 기본 실행에는 뜨지 않는다.
+  # - 기동: docker compose --profile clickhouse up -d
+  # - 처음 뜰 때 backend의 event.sql로 이벤트 표를 만든다
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    container_name: meterengine-clickhouse
+    profiles: ["clickhouse"]
+    labels:
+      # backend는 설정의 주소로 붙는다. Boot가 이 컨테이너를 보고 연결 정보를 만들지 않게 한다
+      org.springframework.boot.ignore: "true"
+    environment:
+      CLICKHOUSE_USER: meterengine
+      CLICKHOUSE_PASSWORD: meterengine
+    ports:
+      - "8123:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./backend/src/main/resources/clickhouse/event.sql:/docker-entrypoint-initdb.d/event.sql:ro
+
 volumes:
   postgres-data:
+  clickhouse-data:

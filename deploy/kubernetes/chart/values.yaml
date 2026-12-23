@@ -36,6 +36,10 @@ terminationGracePeriodSeconds: 45
 database:
   url: jdbc:postgresql://postgres:5432/meterengine
   secretName: postgres
+# 전환 단계가 1 이상일 때만 붙는다
+clickhouse:
+  url: http://clickhouse:8123
+  secretName: clickhouse
 kafka:
   bootstrapServers: kafka:9092
   # 이벤트 토픽의 복제 수. 브로커 수와 같게 둔다

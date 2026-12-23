@@ -21,7 +21,7 @@
 | consumer | Deployment | 1 | CPU 2, 메모리 768Mi | Kafka를 읽어 저장한다. Service가 없다 |
 | postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
 | kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
-| clickhouse | ClickHouseInstallation | 1 | CPU 2, 메모리 3Gi | ClickHouse 26.8 한 대, 볼륨 20Gi. 이벤트 표만 있고 앱은 아직 쓰지 않는다 |
+| clickhouse | ClickHouseInstallation | 1 | CPU 2, 메모리 3Gi | ClickHouse 26.8 한 대, 볼륨 20Gi. 전환 단계가 1 이상이면 consumer가 이벤트를 여기에도 쓴다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
 | argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
@@ -161,6 +161,6 @@ deploy/kubernetes/scripts/down.sh
 
 ## 아직 없는 것
 
-- backend가 ClickHouse에 쓰고 읽는 것(표만 만들어 두었다), ClickHouse의 지표를 Prometheus로 걷는 것.
+- backend가 ClickHouse에서 읽는 것, 이미 쌓인 이벤트를 ClickHouse로 옮기는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

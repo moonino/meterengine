@@ -90,8 +90,11 @@ docker build -t meterengine-backend .
 | `SPRING_DATASOURCE_URL` | DB 접속 URL (`jdbc:postgresql://<host>:5432/meterengine`) | 없음 |
 | `SPRING_DATASOURCE_USERNAME` | DB 사용자 | 없음 |
 | `SPRING_DATASOURCE_PASSWORD` | DB 비밀번호 | 없음 |
+| `CLICKHOUSE_URL` | ClickHouse의 HTTP 주소 | `http://localhost:8123` |
+| `CLICKHOUSE_USERNAME`, `CLICKHOUSE_PASSWORD` | ClickHouse 계정 | 루트 `docker-compose.yml`의 clickhouse와 같은 값 |
 
 - `./gradlew bootRun`은 spring-boot-docker-compose가 커넥션을 만들어 주므로 datasource 변수를 주지 않아도 된다.
+- ClickHouse에는 전환 단계가 1 이상일 때만 붙는다. 단계가 0이면 ClickHouse가 없어도 서버가 뜨고 그대로 동작한다. 로컬에서 단계를 올려 보려면 `docker compose --profile clickhouse up -d`로 ClickHouse를 띄운다. 처음 뜰 때 `src/main/resources/clickhouse/event.sql`로 이벤트 표가 만들어진다.
 - 배포할 때는 `deploy/compose.prod.yml`이 위 변수를 필수로 걸어 주입하고 값은 SSM Parameter Store에서 온다. 등록 절차는 `deploy/README.md`.
 - 홈 인사이트는 매일 05:00(KST)에 모든 조직 것을 계산해 저장소에 올린다. 저장소는 `INSIGHTS_STORE`로 고르며 `file`(기본, `INSIGHTS_DIRECTORY` 아래 파일. 로컬 개발용)과 `s3`(`INSIGHTS_BUCKET` 버킷, 리전은 `INSIGHTS_S3_REGION`)가 있다. 서버는 조회가 온 조직 것만 저장소에서 읽어 메모리에 들고 있다가 다음 계산 시각에 버린다. 저장소에 오늘 값이 없으면 그 자리에서 DB로 계산해 올린다.
 - DB 쿼리 응답은 30초까지만 기다린다(`spring.datasource.hikari.data-source-properties.socketTimeout`). DB가 답 없이 끊겨도 커넥션이 묶이지 않고 풀려 앱이 회복한다.
@@ -372,7 +375,10 @@ unset SESSION
 - `customer`가 아래층이고 `event`, `metric`, `invoice`가 그것을 쓴다. 역방향은 고객 삭제가 이벤트와 결제 기록 유무를 묻는 `customer` -> `event`, `customer` -> `payment`다. 미터 수정과 삭제는 이벤트 유무를 `event`에, 삭제는 단가 유무를 `pricing`에 묻는다(`metric` -> `event`, `metric` -> `pricing`). 결제 요청은 인보이스를 `invoice`에서 읽고, 토스 시크릿 키와 빌링키는 `global.crypto`로 암호화해 저장한다(`payment` -> `invoice`, `global.crypto`). 인보이스 확정은 도입사 이름을 `organization`에서 읽고 청구 메일을 `mail`에 남긴다(`invoice` -> `organization`, `invoice` -> `mail`). 자동 확정은 `scheduling`의 실행기로 돈다(`invoice` -> `scheduling`).
 - 인증은 키와 세션 검증을 `apikey`, `account`에, 도입사 상태를 `organization`에 묻는다(`global.security` -> `apikey`, `account`, `organization`). 로그인, 가입, 사용자 목록, 부트스트랩은 도입사를 `organization`에서 읽거나 넣고, 부트스트랩은 콘솔 키를 `apikey`에 넣는다(`account` -> `organization`, `apikey`). 가입 인증 메일은 `mail`의 발송 포트로 보낸다(`account` -> `mail`). 소속 추가는 사용자를 확인한다(`organization` -> `account`).
 - 웹훅 발송은 예약 작업 실행기를 쓰고 비밀값을 `global.crypto`로 풀며 엔드포인트 변경을 감사 기록에 남긴다(`webhook` -> `scheduling`, `global.crypto`, `audit`). 운영 현황은 도입사, 결제, 웹훅, 예약 작업 표를 SQL로 직접 센다. 결제 수는 live 결제만, 웹훅 실패 수는 test 환경 전송을 빼고 센다. 웹훅 전송 지표 `meterengine.webhook.delivery`는 `environment`(legacy, test, live) 태그를 붙인다.
-- 이벤트 저장소를 ClickHouse로 옮기는 단계는 `event_store_transition` 표의 한 줄에 있다(0 전환 전, 1 이중 쓰기). 서버는 읽은 지 5초가 지나면 다시 읽고(`EventStoreStageCache`), 읽은 단계의 번호를 지표 `meterengine.event.store.stage`로 낸다. 값을 바꾸는 데 배포나 재시작이 필요 없다. 단계에 따라 달라지는 동작은 아직 없다.
+- 이벤트 저장소를 ClickHouse로 옮기는 단계는 `event_store_transition` 표의 한 줄에 있다(0 전환 전, 1 이중 쓰기). 서버는 읽은 지 5초가 지나면 다시 읽고(`EventStoreStageCache`), 읽은 단계의 번호를 지표 `meterengine.event.store.stage`로 낸다. 값을 바꾸는 데 배포나 재시작이 필요 없다.
+  - 컨슈머는 `EventStore`로 `StagedEventStore`를 받는다. 단계 1에서는 같은 묶음을 PostgreSQL에 먼저, 이어서 ClickHouse에 넣는다. 넣은 것과 중복의 판정은 PostgreSQL을 따른다.
+  - ClickHouse에 넣다 실패하면 던져서 PostgreSQL의 트랜잭션을 되돌리고 같은 묶음을 다시 읽는다. 두 저장소 모두 없는 것만 넣으므로 다시 넣어도 건수가 같다.
+  - 요청 안에서 바로 저장하는 경로(`EVENT_WRITE_PATH=direct`)는 PostgreSQL에만 쓴다.
 
 ### 웹훅
 

@@ -1,0 +1,26 @@
+package com.meterengine.event.config;
+
+import com.meterengine.event.repository.ClickHouseEventStore;
+import com.meterengine.event.repository.EventRepository;
+import com.meterengine.event.repository.EventStore;
+import com.meterengine.event.repository.EventStoreStageCache;
+import com.meterengine.event.repository.StagedEventStore;
+import com.meterengine.global.clickhouse.ClickHouseGateway;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+@Configuration(proxyBeanMethods = false)
+public class EventStoreConfig {
+
+  // EventStore를 받는 곳은 이 저장소를 받는다. PostgreSQL 구현(EventRepository)도 빈이라 우선순위를 준다.
+  @Bean
+  @Primary
+  EventStore stagedEventStore(
+      EventRepository eventRepository,
+      ClickHouseGateway clickHouseGateway,
+      EventStoreStageCache eventStoreStageCache) {
+    return new StagedEventStore(
+        eventRepository, new ClickHouseEventStore(clickHouseGateway), eventStoreStageCache);
+  }
+}

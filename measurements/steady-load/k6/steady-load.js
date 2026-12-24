@@ -18,6 +18,11 @@ const READS_PER_SECOND = intEnv('READS_PER_SECOND');
 const RESEND_PERIOD = countEnv('RESEND_PERIOD');
 // 처음 보낸 뒤 몇 초 지난 이벤트를 다시 보낼지다. 0이면 바로 앞의 것을 다시 보낸다.
 const RESEND_DELAY_SECONDS = countEnv('RESEND_DELAY_SECONDS');
+// 수집 요청 몇 건마다 한 건을 등록되지 않은 고객으로 보낼지다. 0이면 그렇게 보내지 않는다.
+const UNKNOWN_CUSTOMER_PERIOD = countEnv('UNKNOWN_CUSTOMER_PERIOD');
+// 등록되지 않은 고객의 번호는 이 앞부분에 순번을 붙여 만든다. 버전 4 UUID의 꼴이라 형식 검사는 지난다.
+const UNKNOWN_CUSTOMER_PREFIX = '00000000-0000-4000-8000-';
+const UUID_NODE_DIGITS = 12;
 const STEP = 'steady';
 // 서버가 멈춘 동안의 요청이 오래 매달리지 않고 실패로 세어지게 짧게 둔다.
 const TIMEOUT_SECONDS = 5;
@@ -36,6 +41,7 @@ function countEnv(name) {
 }
 
 const resent = new Counter('ingest_resent');
+const unknownCustomer = new Counter('ingest_unknown_customer');
 const sent = Object.fromEntries(KINDS.map((kind) => [kind, new Counter(`${kind}_sent`)]));
 const failed = Object.fromEntries(KINDS.map((kind) => [kind, new Counter(`${kind}_failed`)]));
 // 실패가 난 시각(시작 뒤 몇 초)의 최소와 최대가 끊긴 구간의 처음과 끝이다.
@@ -91,13 +97,29 @@ function occurredAt(sequence, data) {
   return new Date(data.startedAtMs + (sequence * MILLISECONDS_PER_SECOND) / INGESTS_PER_SECOND).toISOString();
 }
 
+function isForUnknownCustomer(sequence) {
+  return UNKNOWN_CUSTOMER_PERIOD > 0 && sequence % UNKNOWN_CUSTOMER_PERIOD === 0;
+}
+
+function unknownCustomerId(sequence) {
+  return UNKNOWN_CUSTOMER_PREFIX + String(sequence).padStart(UUID_NODE_DIGITS, '0');
+}
+
+function eventOf(sequence, data) {
+  const event = { ...buildEvent(data.customerIds, transactionId(RUN_ID, STEP, sequence), sequence), timestamp: occurredAt(sequence, data) };
+  return isForUnknownCustomer(sequence) ? { ...event, customer_id: unknownCustomerId(sequence) } : event;
+}
+
 export function ingest(data) {
   const iteration = exec.scenario.iterationInTest;
   const sequence = sequenceToSend(iteration);
   if (sequence !== iteration) {
     resent.add(1);
   }
-  const event = { ...buildEvent(data.customerIds, transactionId(RUN_ID, STEP, sequence), sequence), timestamp: occurredAt(sequence, data) };
+  if (isForUnknownCustomer(sequence)) {
+    unknownCustomer.add(1);
+  }
+  const event = eventOf(sequence, data);
   const res = http.post(`${config.baseUrl}/v1/events`, JSON.stringify(event), {
     headers: config.headers,
     tags: { name: 'ingest' },
@@ -137,17 +159,19 @@ export function handleSummary(data) {
   const outcomes = Object.fromEntries(KINDS.map((kind) => [kind, outcomeOf(kind, data.metrics)]));
   const dropped = data.metrics.dropped_iterations?.values.count ?? 0;
   const resentCount = data.metrics.ingest_resent?.values.count ?? 0;
+  const unknownCustomerCount = data.metrics.ingest_unknown_customer?.values.count ?? 0;
   const metadata = {
     duration_seconds: DURATION_SECONDS,
     ingests_per_second: INGESTS_PER_SECOND,
     reads_per_second: READS_PER_SECOND,
     resend_period: RESEND_PERIOD,
     resend_delay_seconds: RESEND_DELAY_SECONDS,
+    unknown_customer_period: UNKNOWN_CUSTOMER_PERIOD,
     timeout_seconds: TIMEOUT_SECONDS,
     started_at: data.setup_data ? new Date(data.setup_data.startedAtMs).toISOString() : null,
   };
   return {
-    stdout: KINDS.map((kind) => lineOf(kind, outcomes[kind])).join('') + `다시 보낸 요청 ${resentCount}\n보내지 못한 요청 ${dropped}\n`,
-    [`${config.resultDir}/${RUN_ID}-steady.json`]: JSON.stringify({ run_id: RUN_ID, metadata, outcomes, resent: resentCount, dropped }, null, 2),
+    stdout: KINDS.map((kind) => lineOf(kind, outcomes[kind])).join('') + `다시 보낸 요청 ${resentCount}\n없는 고객으로 보낸 요청 ${unknownCustomerCount}\n보내지 못한 요청 ${dropped}\n`,
+    [`${config.resultDir}/${RUN_ID}-steady.json`]: JSON.stringify({ run_id: RUN_ID, metadata, outcomes, resent: resentCount, unknown_customer: unknownCustomerCount, dropped }, null, 2),
   };
 }

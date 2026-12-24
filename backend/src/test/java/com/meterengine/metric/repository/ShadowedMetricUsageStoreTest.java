@@ -15,9 +15,11 @@ import com.meterengine.metric.dto.DimensionUsage;
 import com.meterengine.metric.entity.BillableMetric;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
 import org.junit.jupiter.api.Test;
 
 class ShadowedMetricUsageStoreTest {
@@ -33,6 +35,11 @@ class ShadowedMetricUsageStoreTest {
   private static final AggregatedQuantities INCOMPARABLE = new AggregatedQuantities(null, Map.of());
   private static final ShadowReadSwitch ON = () -> true;
   private static final ShadowReadSwitch OFF = () -> false;
+  private static final ShadowReadWorkers COMPARING_AT_ONCE = Runnable::run;
+  private static final ShadowReadWorkers WITHOUT_ROOM =
+      comparison -> {
+        throw new RejectedExecutionException("일꾼도 대기 줄도 찼다");
+      };
 
   private final BillableMetric metric = mock(BillableMetric.class);
   private final MetricUsageStore primary = mock(MetricUsageStore.class);
@@ -122,8 +129,39 @@ class ShadowedMetricUsageStoreTest {
     verify(recorder, never()).recordFailure(any(), any());
   }
 
+  @Test
+  void 견주기는_응답한_뒤에_일꾼이_한다() {
+    List<Runnable> handedOver = new ArrayList<>();
+    when(primary.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY);
+    when(shadow.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY);
+
+    AggregatedQuantities answer = aggregateWith(ON, handedOver::add);
+
+    assertThat(answer).isSameAs(THIRTY);
+    verifyNoInteractions(shadow, recorder);
+    handedOver.forEach(Runnable::run);
+    verify(recorder).recordComparison(metric, List.of());
+  }
+
+  @Test
+  void 일꾼이_받지_못하면_견주지_않고_건너뜀으로_기록한다() {
+    when(primary.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY);
+
+    AggregatedQuantities answer = aggregateWith(ON, WITHOUT_ROOM);
+
+    assertThat(answer).isSameAs(THIRTY);
+    verify(recorder).recordSkipped();
+    verifyNoInteractions(shadow);
+  }
+
   private AggregatedQuantities aggregateWith(ShadowReadSwitch shadowReadSwitch) {
-    return new ShadowedMetricUsageStore(primary, shadow, shadowReadSwitch, recorder)
+    return aggregateWith(shadowReadSwitch, COMPARING_AT_ONCE);
+  }
+
+  private AggregatedQuantities aggregateWith(
+      ShadowReadSwitch shadowReadSwitch, ShadowReadWorkers shadowReadWorkers) {
+    return new ShadowedMetricUsageStore(
+            primary, shadow, shadowReadSwitch, recorder, shadowReadWorkers)
         .aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS);
   }
 

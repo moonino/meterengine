@@ -66,6 +66,13 @@ class ShadowReadRecorderTest {
   }
 
   @Test
+  void 일꾼이_받지_못한_조회는_건너뜀으로_센다() {
+    recorder.recordSkipped();
+
+    assertThat(countOf(ShadowReadRecorder.SKIPPED)).isEqualTo(1);
+  }
+
+  @Test
   void 다르다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
     recorder.recordComparison(metric, List.of(DIFFERENCE));
 

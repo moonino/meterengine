@@ -1,9 +1,11 @@
 package com.meterengine.metric.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -13,6 +15,7 @@ import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.repository.BillableMetricRepository;
 import com.meterengine.metric.repository.BillableMetricUsageRepository;
+import com.meterengine.metric.repository.BoundedShadowReadWorkers;
 import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
 import com.meterengine.metric.repository.ShadowedMetricUsageStore;
@@ -25,6 +28,10 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import tools.jackson.databind.json.JsonMapper;
@@ -39,6 +46,9 @@ class MetricUsageStoreConfigTest {
   private static final EventStoreTransition NOT_SHADOWING_READS = new FixedTransition(true, false);
 
   private static final YearMonth MONTH = YearMonth.of(2026, 12);
+  private static final long COMPARED_WITHIN_MILLISECONDS = 2_000;
+  private static final int TWO_WORKERS = 2;
+  private static final int ONE_WAITING = 1;
 
   private final ClickHouseGateway clickHouseGateway = mock(ClickHouseGateway.class);
   private final BillableMetricUsageRepository billableMetricUsageRepository =
@@ -75,8 +85,64 @@ class MetricUsageStoreConfigTest {
             context -> {
               aggregateWith(context.getBean(MetricUsageStore.class));
 
-              verify(clickHouseGateway).query(any(), any(), any());
+              verify(clickHouseGateway, timeout(COMPARED_WITHIN_MILLISECONDS))
+                  .query(any(), any(), any());
             });
+  }
+
+  @Test
+  void 그림자_조회는_요청을_받은_스레드가_아닌_일꾼이_ClickHouse에_묻는다() {
+    AtomicReference<Thread> askingClickHouse = new AtomicReference<>();
+    when(clickHouseGateway.query(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              askingClickHouse.set(Thread.currentThread());
+              throw new IllegalStateException("누가 묻는지만 본다");
+            });
+
+    contextWith(SHADOWING_READS)
+        .run(
+            context -> {
+              aggregateWith(context.getBean(MetricUsageStore.class));
+
+              verify(clickHouseGateway, timeout(COMPARED_WITHIN_MILLISECONDS))
+                  .query(any(), any(), any());
+              assertThat(askingClickHouse.get()).isNotSameAs(Thread.currentThread());
+            });
+  }
+
+  @Test
+  void 그림자_조회의_일꾼은_설정한_수만큼_함께_일한다() {
+    CountDownLatch bothWorking = new CountDownLatch(TWO_WORKERS);
+    CountDownLatch mayFinish = new CountDownLatch(1);
+    Runnable holdingWorker =
+        () -> {
+          bothWorking.countDown();
+          awaitQuietly(mayFinish);
+        };
+
+    contextWith(NOT_SHADOWING_READS)
+        .run(
+            context -> {
+              BoundedShadowReadWorkers workers = context.getBean(BoundedShadowReadWorkers.class);
+              workers.submit(holdingWorker);
+              workers.submit(holdingWorker);
+
+              assertThat(bothWorking.await(COMPARED_WITHIN_MILLISECONDS, TimeUnit.MILLISECONDS))
+                  .isTrue();
+              mayFinish.countDown();
+            });
+  }
+
+  @Test
+  void 컨텍스트를_닫으면_그림자_조회의_일꾼도_닫힌다() {
+    AtomicReference<BoundedShadowReadWorkers> workers = new AtomicReference<>();
+
+    contextWith(NOT_SHADOWING_READS)
+        .run(context -> workers.set(context.getBean(BoundedShadowReadWorkers.class)));
+
+    assertThatThrownBy(() -> workers.get().submit(() -> {}))
+        .isInstanceOf(RejectedExecutionException.class);
   }
 
   @Test
@@ -121,11 +187,22 @@ class MetricUsageStoreConfigTest {
         .withBean(ClickHouseGateway.class, () -> clickHouseGateway)
         .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
         .withBean(EventStoreTransition.class, () -> eventStoreTransition)
+        .withBean(
+            ShadowReadProperties.class, () -> new ShadowReadProperties(TWO_WORKERS, ONE_WAITING))
         .withBean(MeterRegistry.class, SimpleMeterRegistry::new);
   }
 
   private record FixedTransition(boolean writesToClickHouse, boolean shadowsReads)
       implements EventStoreTransition {}
+
+  // 컨텍스트가 닫히며 일꾼을 깨우는 인터럽트는 시험이 보는 것이 아니다.
+  private static void awaitQuietly(CountDownLatch latch) {
+    try {
+      latch.await(COMPARED_WITHIN_MILLISECONDS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    }
+  }
 
   private static void aggregateWith(MetricUsageStore metricUsageStore) {
     metricUsageStore.aggregate(countMetric(), START, END, RECEIVED_BEFORE, EVERY_CUSTOMER);

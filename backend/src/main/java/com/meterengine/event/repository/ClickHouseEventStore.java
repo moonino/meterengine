@@ -132,6 +132,10 @@ public class ClickHouseEventStore implements EventStore, ReceivedEventCounts {
     row.put("customer_id", message.customerId());
     row.put("type", message.type());
     row.put("properties", insertion.properties());
+    TopLevelProperties topLevelProperties = TopLevelProperties.of(insertion.properties());
+    row.put("property_texts", topLevelProperties.textByName());
+    row.put("decimal_properties", topLevelProperties.decimalNames());
+    row.put("oversized_number_properties", topLevelProperties.oversizedNumberNames());
     row.put("occurred_at", dateTime64(message.occurredAt().toInstant()));
     row.put("received_at", dateTime64(message.acceptedAt()));
     row.put("environment_id", message.environmentId());

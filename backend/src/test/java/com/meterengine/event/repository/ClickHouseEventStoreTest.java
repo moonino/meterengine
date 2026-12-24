@@ -109,6 +109,32 @@ class ClickHouseEventStoreTest extends EventStoreContractTest {
     assertThat(storedColumn("properties", message)).isEqualTo(properties);
   }
 
+  // ClickHouse의 JSON 함수는 숫자를 실수로 거쳐 자릿수가 바뀐다. 집계가 읽을 값은 넣을 때 꺼내 둔다.
+  @Test
+  void 최상위_속성의_값을_글자로_꺼내_함께_넣는다() {
+    EventIngestMessage message = message(UUID.randomUUID(), "tx-1");
+
+    eventStore()
+        .insertAllMessagesIfAbsent(
+            List.of(new EventMessageInsertion(message, "{\"tokens\": 1.50, \"model\": \"opus\"}")));
+
+    assertThat(storedColumn("property_texts['tokens']", message)).isEqualTo("1.50");
+    assertThat(storedColumn("property_texts['model']", message)).isEqualTo("\"opus\"");
+  }
+
+  @Test
+  void 십진수에_담기는_숫자와_담기지_않는_숫자의_이름을_나눠_넣는다() {
+    EventIngestMessage message = message(UUID.randomUUID(), "tx-1");
+
+    eventStore()
+        .insertAllMessagesIfAbsent(
+            List.of(new EventMessageInsertion(message, "{\"tokens\": 10, \"huge\": 1e40}")));
+
+    assertThat(storedColumn("toString(decimal_properties)", message)).isEqualTo("['tokens']");
+    assertThat(storedColumn("toString(oversized_number_properties)", message))
+        .isEqualTo("['huge']");
+  }
+
   @Test
   void occurred_at은_마이크로초까지_UTC로_넣는다() {
     EventIngestMessage message = message(UUID.randomUUID(), "tx-1");

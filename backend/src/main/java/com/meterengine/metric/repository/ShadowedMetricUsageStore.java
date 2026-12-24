@@ -39,51 +39,34 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
       OffsetDateTime end,
       OffsetDateTime receivedBefore,
       Collection<UUID> customerIds) {
-    AggregatedQuantities primaryQuantities =
-        primary.aggregate(metric, start, end, receivedBefore, customerIds);
+    UsageQuestion question = new UsageQuestion(metric, start, end, receivedBefore, customerIds);
+    AggregatedQuantities primaryQuantities = question.askTo(primary);
     if (shadowReadSwitch.isOn()) {
-      compareBehind(primaryQuantities, metric, start, end, receivedBefore, customerIds);
+      compareBehind(primaryQuantities, question);
     }
     return primaryQuantities;
   }
 
-  private void compareBehind(
-      AggregatedQuantities primaryQuantities,
-      BillableMetric metric,
-      OffsetDateTime start,
-      OffsetDateTime end,
-      OffsetDateTime receivedBefore,
-      Collection<UUID> customerIds) {
+  private void compareBehind(AggregatedQuantities primaryQuantities, UsageQuestion question) {
     try {
-      shadowReadWorkers.submit(
-          () ->
-              compareWithShadow(
-                  primaryQuantities, metric, start, end, receivedBefore, customerIds));
+      shadowReadWorkers.submit(() -> compareWithShadow(primaryQuantities, question));
     } catch (RejectedExecutionException withoutRoom) {
       shadowReadRecorder.recordSkipped();
     }
   }
 
-  private void compareWithShadow(
-      AggregatedQuantities primaryQuantities,
-      BillableMetric metric,
-      OffsetDateTime start,
-      OffsetDateTime end,
-      OffsetDateTime receivedBefore,
-      Collection<UUID> customerIds) {
+  private void compareWithShadow(AggregatedQuantities primaryQuantities, UsageQuestion question) {
     List<UsageDifference> differences;
     try {
-      differences =
-          UsageComparison.differences(
-              primaryQuantities, shadow.aggregate(metric, start, end, receivedBefore, customerIds));
+      differences = UsageComparison.differences(primaryQuantities, question.askTo(shadow));
     } catch (UncomputableUsageException uncomputable) {
-      shadowReadRecorder.recordUncomputable(metric, uncomputable);
+      shadowReadRecorder.recordUncomputable(question.metric(), uncomputable);
       return;
     } catch (RuntimeException shadowFailure) {
       // 견주는 저장소는 아직 응답의 근거가 아니다. 그쪽 조회나 견주기가 실패해도 기준 저장소의 답은 나가야 한다.
-      shadowReadRecorder.recordFailure(metric, shadowFailure);
+      shadowReadRecorder.recordFailure(question.metric(), shadowFailure);
       return;
     }
-    shadowReadRecorder.recordComparison(metric, differences);
+    shadowReadRecorder.recordComparison(question.metric(), differences);
   }
 }

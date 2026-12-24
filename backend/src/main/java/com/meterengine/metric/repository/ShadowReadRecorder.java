@@ -41,8 +41,8 @@ public class ShadowReadRecorder {
     }
     different.increment();
     logger.warn(
-        "그림자 조회가 다르다. 지표 {} 다른 줄 {}개, 앞의 {}개: {}",
-        metric.getId(),
+        "그림자 조회가 다르다. {} 다른 줄 {}개, 앞의 {}개: {}",
+        nameOf(metric),
         differences.size(),
         Math.min(differences.size(), LOGGED_DIFFERENCES),
         differences.stream().limit(LOGGED_DIFFERENCES).toList());
@@ -50,13 +50,18 @@ public class ShadowReadRecorder {
 
   public void recordFailure(BillableMetric metric, RuntimeException shadowFailure) {
     failed.increment();
-    logger.warn("그림자 조회를 견주지 못했다. 지표 {}", metric.getId(), shadowFailure);
+    logger.warn("그림자 조회를 견주지 못했다. {}", nameOf(metric), shadowFailure);
   }
 
   // 견주는 저장소가 틀린 값을 내는 대신 계산을 거절한 것이다. 고장(실패)과 섞으면 읽는 곳을 옮기기 전에 남은 일을 셀 수 없다.
   public void recordUncomputable(BillableMetric metric, UncomputableUsageException uncomputable) {
     this.uncomputable.increment();
-    logger.info("그림자 조회를 견줄 수 없다. 지표 {}: {}", metric.getId(), uncomputable.getMessage());
+    logger.info("그림자 조회를 견줄 수 없다. {}: {}", nameOf(metric), uncomputable.getMessage());
+  }
+
+  // 식별자 객체를 그대로 찍으면 해시만 남아 어느 과금 미터인지 알 수 없다.
+  private static String nameOf(BillableMetric metric) {
+    return "과금 미터 %s(도입사 %s)".formatted(metric.getCode(), metric.getOrganizationId());
   }
 
   private static Counter counterOf(MeterRegistry meterRegistry, String result) {

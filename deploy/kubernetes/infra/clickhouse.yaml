@@ -27,6 +27,9 @@ spec:
         valueFrom:
           secretKeyRef: { name: clickhouse, key: password }
       meterengine/networks/ip: "::/0"
+    profiles:
+      # ClickHouse는 남은 메모리가 스레드당 이 값에 못 미치면 조회 스레드를 줄인다. 기본값 1GiB로는 3Gi 파드에서 스레드가 2개와 1개를 오간다.
+      default/max_threads_min_free_memory_per_thread: 268435456
     clusters:
       # 기획서대로 한 대로 시작한다. 복제가 없어 Keeper도 두지 않는다.
       - name: events

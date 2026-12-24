@@ -35,6 +35,7 @@
   - 브로커 수를 바꾸면 Kafka의 StatefulSet과 볼륨을 지우고 다시 만든다. 정족수의 구성원을 띄운 뒤에 바꿀 수 없다.
 - ClickHouse는 한 대다. 복제가 없어 Keeper를 두지 않는다. StatefulSet을 직접 적지 않고 `infra/clickhouse.yaml`의 `ClickHouseInstallation`을 운영 도구가 읽어 만든다.
   - 앱은 Service `clickhouse`의 8123(HTTP)으로 `clickhouse` Secret의 계정을 써서 들어온다. 기본 계정(`default`)은 ClickHouse 파드 안에서만 쓸 수 있다.
+  - 조회 스레드를 줄이는 기준(`max_threads_min_free_memory_per_thread`)을 256MiB로 낮춰 두었다. 기본값 1GiB로는 3Gi 파드에서 같은 조회의 스레드가 2개와 1개를 오간다. 잰 값은 [`measurements/sort-key/README.md`](../../measurements/sort-key/README.md)의 "조회 스레드 수"에 있다.
   - 이벤트 표는 `scripts/up.sh`가 [`backend/src/main/resources/clickhouse/event.sql`](../../backend/src/main/resources/clickhouse/event.sql)로 만든다. backend의 시험이 쓰는 것과 같은 파일이다.
   - 전환 단계가 1이면 consumer가 이벤트를 여기에도 쓴다. 부하 중에 켜고 잰 값은 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)에 있다.
   - 이중 쓰기를 켜기 전에 쌓인 이벤트도 옮겨 두었다. 지금은 PostgreSQL과 건수가 같다.

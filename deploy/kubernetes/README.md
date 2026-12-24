@@ -181,6 +181,29 @@ kubectl -n meterengine exec postgres-0 -- psql -U meterengine -d meterengine -c 
 - 다 옮기면 `finished_at`이 차고 파드가 Completed로 끝난다. 그 뒤에 다시 켜도 아무것도 넣지 않는다.
 - 두 저장소가 같은지는 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)의 대조 스크립트로 본다.
 - 이 클러스터에서는 2026-12-23에 옮겼다. 그 뒤로 전환 단계는 1이다. 잰 값은 [`measurements/backfill/README.md`](../../measurements/backfill/README.md)에 있다.
+- 2026-12-24에 표의 정의가 바뀌어(넣을 때 꺼내 두는 열 셋) 아래 절차로 다시 옮겼다.
+
+### 표의 정의가 바뀌었을 때
+
+`event.sql`은 표가 없을 때만 만든다. 열이 바뀌면 표를 새로 만들고 다시 옮긴다. 원본은 PostgreSQL에 있다. 부하가 없을 때 한다. 하는 동안 받는 이벤트는 이중 쓰기가 새 표에 넣는다.
+
+```
+source deploy/kubernetes/scripts/env.sh
+CLICKHOUSE="kubectl -n meterengine exec -i chi-meterengine-events-0-0-0 -c clickhouse -- clickhouse-client"
+$CLICKHOUSE -q "RENAME TABLE event TO event_before_change"
+$CLICKHOUSE --multiquery < backend/src/main/resources/clickhouse/event.sql
+helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values
+kubectl -n meterengine exec postgres-0 -- psql -U meterengine -d meterengine -c "DELETE FROM event_backfill"
+helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values --set backfill.enabled=true
+kubectl -n meterengine wait --for=condition=complete job/event-backfill --timeout=600s
+helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values
+measurements/dual-write/scripts/compare-stores.sh 2026-01-01T00:00:00+09:00 2027-01-01T00:00:00+09:00
+```
+
+- 옛 표는 지우지 않고 이름을 바꿔 둔다. 새 표가 PostgreSQL과 같은 것을 확인한 뒤 `DROP TABLE event_before_change`로 지운다.
+- 새 정의로 넣는 판의 이미지가 먼저 떠 있어야 한다(`chart/values.yaml`의 `image.tag`). 옛 판은 새 열을 채우지 않는다.
+- `event_backfill`의 줄을 지워야 Job이 처음부터 다시 옮긴다. 지우지 않으면 다 옮긴 것으로 보고 아무것도 넣지 않는다.
+- 부하가 없으면 `--set backfill.pause=0ms`를 더해 쉬지 않고 옮겨도 된다. 1,309,012건에 98초였다.
 
 ## 지우기
 

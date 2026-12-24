@@ -2,15 +2,24 @@ package com.meterengine.metric.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.meterengine.metric.dto.UsageDifference;
 import com.meterengine.metric.entity.BillableMetric;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+@ExtendWith(OutputCaptureExtension.class)
 class ShadowReadRecorderTest {
+
+  private static final String METRIC_CODE = "input-tokens";
+  private static final UUID ORGANIZATION = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
 
   private static final UsageDifference DIFFERENCE =
       new UsageDifference(UUID.randomUUID(), UsageComparison.CUSTOMER_TOTAL, "30", "31");
@@ -18,6 +27,12 @@ class ShadowReadRecorderTest {
   private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
   private final ShadowReadRecorder recorder = new ShadowReadRecorder(meterRegistry);
   private final BillableMetric metric = mock(BillableMetric.class);
+
+  @BeforeEach
+  void nameMetric() {
+    when(metric.getCode()).thenReturn(METRIC_CODE);
+    when(metric.getOrganizationId()).thenReturn(ORGANIZATION);
+  }
 
   @Test
   void 다른_줄이_없는_조회는_같음으로_센다() {
@@ -48,6 +63,27 @@ class ShadowReadRecorderTest {
 
     assertThat(countOf(ShadowReadRecorder.UNCOMPUTABLE)).isEqualTo(1);
     assertThat(countOf(ShadowReadRecorder.FAILED)).isZero();
+  }
+
+  @Test
+  void 다르다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
+    recorder.recordComparison(metric, List.of(DIFFERENCE));
+
+    assertThat(output).contains(METRIC_CODE).contains(ORGANIZATION.toString());
+  }
+
+  @Test
+  void 견주지_못했다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
+    recorder.recordFailure(metric, new IllegalStateException("ClickHouse가 답하지 않는다"));
+
+    assertThat(output).contains(METRIC_CODE).contains(ORGANIZATION.toString());
+  }
+
+  @Test
+  void 견줄_수_없다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
+    recorder.recordUncomputable(metric, new UncomputableUsageException("아직 계산하지 않는 집계다"));
+
+    assertThat(output).contains(METRIC_CODE).contains(ORGANIZATION.toString());
   }
 
   private double countOf(String result) {

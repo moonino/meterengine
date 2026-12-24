@@ -47,6 +47,12 @@ public class BillableMetricUsageService {
     this.billableMetricPeriodRepository = billableMetricPeriodRepository;
   }
 
+  // 같은 규칙으로 과금 미터와 고객을 고르되 사용량은 준 저장소에서 내는 서비스다. 두 저장소를 견줄 때 쓴다.
+  public BillableMetricUsageService reading(MetricUsageStore store) {
+    return new BillableMetricUsageService(
+        store, billableMetricRepository, customerRepository, billableMetricPeriodRepository, clock);
+  }
+
   public static YearMonth currentMonth() {
     return YearMonth.now(BILLING_ZONE);
   }

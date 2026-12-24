@@ -8,6 +8,8 @@ import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
 import com.meterengine.metric.repository.ShadowReadRecorder;
 import com.meterengine.metric.repository.ShadowedMetricUsageStore;
+import com.meterengine.metric.service.BillableMetricUsageService;
+import com.meterengine.metric.service.UsageByStore;
 import com.meterengine.metric.service.UsageReconciliation;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.context.annotation.Bean;
@@ -45,5 +47,18 @@ public class MetricUsageStoreConfig {
         billableMetricUsageRepository,
         new ClickHouseMetricUsageStore(clickHouseGateway, jsonMapper),
         billableMetricRepository);
+  }
+
+  // 견줄 때는 그림자 조회를 거치지 않고 저장소 하나씩에서 낸 사용량이 필요하다.
+  @Bean
+  UsageByStore usageByStore(
+      BillableMetricUsageService billableMetricUsageService,
+      BillableMetricUsageRepository billableMetricUsageRepository,
+      ClickHouseGateway clickHouseGateway,
+      JsonMapper jsonMapper) {
+    return new UsageByStore(
+        billableMetricUsageService.reading(billableMetricUsageRepository),
+        billableMetricUsageService.reading(
+            new ClickHouseMetricUsageStore(clickHouseGateway, jsonMapper)));
   }
 }

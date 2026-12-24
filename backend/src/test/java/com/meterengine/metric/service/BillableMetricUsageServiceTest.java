@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -308,6 +309,22 @@ class BillableMetricUsageServiceTest {
         .hasMessageContaining("target_property");
 
     verify(metricUsageStore, never()).aggregate(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void 다른_저장소를_읽는_서비스는_그_저장소에_묻는다() {
+    MetricUsageStore otherStore = mock(MetricUsageStore.class);
+    when(billableMetricRepository.findByOrganizationIdOrderByCodeAsc(ORGANIZATION_ID))
+        .thenReturn(List.of(billableMetric("token-usage", "token")));
+    when(customerRepository.findByOrganizationIdOrderByNameAscIdAsc(ORGANIZATION_ID))
+        .thenReturn(List.of());
+    when(otherStore.aggregate(any(BillableMetric.class), any(), any(), any(), any()))
+        .thenReturn(quantities(Map.of(), Map.of()));
+
+    billableMetricUsageService.reading(otherStore).aggregate(ORGANIZATION_ID, AUGUST);
+
+    verify(otherStore).aggregate(any(BillableMetric.class), any(), any(), any(), any());
+    verifyNoInteractions(metricUsageStore);
   }
 
   private static AggregatedQuantities quantities(

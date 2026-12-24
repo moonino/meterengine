@@ -179,6 +179,7 @@ kubectl -n meterengine exec postgres-0 -- psql -U meterengine -d meterengine -c 
 - 처음 시작한 시각을 `received_end_at`에 적고 그보다 앞에 받은 이벤트만 옮긴다. 그 뒤에 받은 것은 이중 쓰기가 넣는다.
 - 기본 키 차례로 `backfill.batchSize`건씩 읽어 넣고 `backfill.pause`만큼 쉰다. 두 값이 옮기는 속도를 정한다.
 - 파드가 죽으면 Job이 새 파드로 다시 돌리고(`backfill.backoffLimit`번까지) 적어 둔 자리 다음부터 이어 간다. 마지막 묶음은 다시 읽을 수 있는데 이미 있는 이벤트는 넣지 않는다.
+- 기본 속도로 옮기고, 옮기는 동안 사용량 조회의 중앙값이 10% 넘게 느려지면 쉬는 시간을 늘린다. 까닭은 [`measurements/backfill/README.md`](../../measurements/backfill/README.md)의 "옮기는 속도를 정하는 기준"에 있다.
 - 속도를 바꾸려면 `--set backfill.enabled=true`를 뺀 명령으로 Job을 지우고 값을 바꿔 다시 켠다. Job의 파드 틀은 만든 뒤에 고칠 수 없다.
 - 다 옮기면 `finished_at`이 차고 파드가 Completed로 끝난다. 그 뒤에 다시 켜도 아무것도 넣지 않는다.
 - 두 저장소가 같은지는 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)의 대조 스크립트로 본다.

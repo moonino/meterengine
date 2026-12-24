@@ -1,8 +1,8 @@
 package com.meterengine.metric.service;
 
 import com.meterengine.global.time.BillingMonth;
+import com.meterengine.metric.dto.ReconciliationResult;
 import com.meterengine.metric.dto.UsageDifference;
-import com.meterengine.metric.dto.UsageReconciliationResult;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.repository.BillableMetricRepository;
 import com.meterengine.metric.repository.MetricUsageStore;
@@ -39,13 +39,13 @@ public class UsageReconciliation {
   }
 
   // settledAt 전에 받은 이벤트는 두 저장소에 모두 들어가 있다고 보고 그 달의 사용량을 견준다.
-  public UsageReconciliationResult reconcile(YearMonth month, OffsetDateTime settledAt) {
+  public ReconciliationResult reconcile(YearMonth month, OffsetDateTime settledAt) {
     OffsetDateTime start = BillingMonth.start(month);
     OffsetDateTime end = BillingMonth.cutoff(month, settledAt);
     OffsetDateTime receivedBefore = receivedBefore(month, settledAt);
     return billableMetricRepository.findAll().stream()
         .map(metric -> compare(metric, start, end, receivedBefore))
-        .reduce(UsageReconciliationResult.NOTHING_COMPARED, UsageReconciliationResult::plus);
+        .reduce(ReconciliationResult.NOTHING_COMPARED, ReconciliationResult::plus);
   }
 
   // 집계 마감 시각 뒤에 받은 이벤트는 청구에 들어가지 않는다. 청구가 쓰는 것과 같은 사용량을 견준다.
@@ -54,7 +54,7 @@ public class UsageReconciliation {
     return settledAt.isBefore(cutoff) ? settledAt : cutoff;
   }
 
-  private UsageReconciliationResult compare(
+  private ReconciliationResult compare(
       BillableMetric metric,
       OffsetDateTime start,
       OffsetDateTime end,
@@ -67,14 +67,14 @@ public class UsageReconciliation {
               shadow.aggregate(metric, start, end, receivedBefore, EVERY_CUSTOMER));
     } catch (UncomputableUsageException uncomputable) {
       logger.info("사용량을 견줄 수 없다. {} {}: {}", nameOf(metric), start, uncomputable.getMessage());
-      return UsageReconciliationResult.ONE_UNCOMPUTABLE;
+      return ReconciliationResult.ONE_UNCOMPUTABLE;
     } catch (RuntimeException failure) {
       // 과금 미터 하나의 고장으로 멈추면 나머지에 다른 곳이 있는지 알 수 없다.
       logger.warn("사용량을 견주지 못했다. {} {}", nameOf(metric), start, failure);
-      return UsageReconciliationResult.ONE_FAILED;
+      return ReconciliationResult.ONE_FAILED;
     }
     if (differences.isEmpty()) {
-      return UsageReconciliationResult.ONE_SAME;
+      return ReconciliationResult.ONE_SAME;
     }
     logger.warn(
         "두 저장소의 사용량이 다르다. {} {} 다른 줄 {}개, 앞의 {}개: {}",
@@ -83,7 +83,7 @@ public class UsageReconciliation {
         differences.size(),
         Math.min(differences.size(), LOGGED_DIFFERENCES),
         differences.stream().limit(LOGGED_DIFFERENCES).toList());
-    return UsageReconciliationResult.ONE_DIFFERENT;
+    return ReconciliationResult.ONE_DIFFERENT;
   }
 
   // 식별자 객체를 그대로 찍으면 해시만 남아 어느 과금 미터인지 알 수 없다.

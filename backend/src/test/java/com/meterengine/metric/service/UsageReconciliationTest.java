@@ -10,7 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.meterengine.metric.dto.AggregatedQuantities;
 import com.meterengine.metric.dto.DimensionUsage;
-import com.meterengine.metric.dto.UsageReconciliationResult;
+import com.meterengine.metric.dto.ReconciliationResult;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.repository.BillableMetricRepository;
 import com.meterengine.metric.repository.MetricUsageStore;
@@ -57,7 +57,7 @@ class UsageReconciliationTest {
     answers(primary, metric, THIRTY);
     answers(shadow, metric, THIRTY);
 
-    assertThat(reconcileDuringDecember()).isEqualTo(new UsageReconciliationResult(1, 0, 0, 0));
+    assertThat(reconcileDuringDecember()).isEqualTo(new ReconciliationResult(1, 0, 0, 0));
   }
 
   @Test
@@ -66,7 +66,7 @@ class UsageReconciliationTest {
     answers(primary, metric, THIRTY);
     answers(shadow, metric, THIRTY_ONE);
 
-    assertThat(reconcileDuringDecember()).isEqualTo(new UsageReconciliationResult(0, 1, 0, 0));
+    assertThat(reconcileDuringDecember()).isEqualTo(new ReconciliationResult(0, 1, 0, 0));
   }
 
   // 견주는 저장소가 틀린 값을 내는 대신 계산을 거절한 것은 고장과 따로 센다.
@@ -77,7 +77,7 @@ class UsageReconciliationTest {
     when(shadow.aggregate(eq(metric), any(), any(), any(), any()))
         .thenThrow(new UncomputableUsageException("범위를 넘는 숫자"));
 
-    assertThat(reconcileDuringDecember()).isEqualTo(new UsageReconciliationResult(0, 0, 1, 0));
+    assertThat(reconcileDuringDecember()).isEqualTo(new ReconciliationResult(0, 0, 1, 0));
   }
 
   @Test
@@ -87,7 +87,7 @@ class UsageReconciliationTest {
     when(shadow.aggregate(eq(metric), any(), any(), any(), any()))
         .thenThrow(new IllegalStateException("ClickHouse가 답하지 않는다"));
 
-    assertThat(reconcileDuringDecember()).isEqualTo(new UsageReconciliationResult(0, 0, 0, 1));
+    assertThat(reconcileDuringDecember()).isEqualTo(new ReconciliationResult(0, 0, 0, 1));
   }
 
   @Test
@@ -98,7 +98,7 @@ class UsageReconciliationTest {
     answers(primary, otherMetric, THIRTY);
     answers(shadow, otherMetric, THIRTY);
 
-    assertThat(reconcileDuringDecember()).isEqualTo(new UsageReconciliationResult(1, 0, 0, 1));
+    assertThat(reconcileDuringDecember()).isEqualTo(new ReconciliationResult(1, 0, 0, 1));
   }
 
   @Test
@@ -151,7 +151,7 @@ class UsageReconciliationTest {
     verify(shadow).aggregate(eq(metric), any(), any(), any(), isNull());
   }
 
-  private UsageReconciliationResult reconcileDuringDecember() {
+  private ReconciliationResult reconcileDuringDecember() {
     return usageReconciliation.reconcile(DECEMBER, DURING_DECEMBER);
   }
 

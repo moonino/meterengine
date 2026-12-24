@@ -10,7 +10,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.meterengine.event.api.EventStoreTransition;
-import com.meterengine.metric.dto.UsageReconciliationResult;
+import com.meterengine.metric.dto.ReconciliationResult;
 import com.meterengine.metric.service.UsageReconciliation;
 import com.meterengine.scheduling.dto.ScheduledJobResult;
 import com.meterengine.scheduling.service.ScheduledJobRunService;
@@ -32,8 +32,7 @@ class UsageReconciliationSchedulerTest {
   private static final OffsetDateTime SLOT_MINUS_MARGIN = OffsetDateTime.parse("2026-12-31T19:35Z");
   private static final YearMonth THIS_MONTH = YearMonth.of(2027, 1);
   private static final YearMonth LAST_MONTH = YearMonth.of(2026, 12);
-  private static final UsageReconciliationResult NOTHING_COMPARED =
-      new UsageReconciliationResult(0, 0, 0, 0);
+  private static final ReconciliationResult NOTHING_COMPARED = new ReconciliationResult(0, 0, 0, 0);
 
   private final ScheduledJobRunService scheduledJobRunService = mock(ScheduledJobRunService.class);
   private final UsageReconciliation usageReconciliation = mock(UsageReconciliation.class);
@@ -86,7 +85,7 @@ class UsageReconciliationSchedulerTest {
   @Test
   void 같은_것은_처리로_견줄_수_없는_것은_건너뜀으로_다르거나_실패한_것은_실패로_센다() {
     when(usageReconciliation.reconcile(eq(THIS_MONTH), any()))
-        .thenReturn(new UsageReconciliationResult(7, 2, 3, 5));
+        .thenReturn(new ReconciliationResult(7, 2, 3, 5));
     when(usageReconciliation.reconcile(eq(LAST_MONTH), any())).thenReturn(NOTHING_COMPARED);
 
     assertThat(resultOfRun()).isEqualTo(new ScheduledJobResult(7, 3, 7));
@@ -95,9 +94,9 @@ class UsageReconciliationSchedulerTest {
   @Test
   void 두_달의_결과를_더한다() {
     when(usageReconciliation.reconcile(eq(THIS_MONTH), any()))
-        .thenReturn(new UsageReconciliationResult(1, 0, 0, 0));
+        .thenReturn(new ReconciliationResult(1, 0, 0, 0));
     when(usageReconciliation.reconcile(eq(LAST_MONTH), any()))
-        .thenReturn(new UsageReconciliationResult(10, 100, 1000, 0));
+        .thenReturn(new ReconciliationResult(10, 100, 1000, 0));
 
     assertThat(resultOfRun()).isEqualTo(new ScheduledJobResult(11, 1000, 100));
   }

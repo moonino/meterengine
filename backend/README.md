@@ -391,7 +391,8 @@ unset SESSION
   - 속성은 PostgreSQL이 jsonb로 정리한 글자로 들어간다. 이중 쓰기가 넣은 글자와 키 차례와 띄어쓰기가 다를 수 있고, 값과 숫자의 자릿수는 같다.
 - 단계 2에서는 사용량을 낼 때마다 같은 집계를 ClickHouse에서도 내어 견준다(`ShadowedMetricUsageStore`). 응답은 PostgreSQL의 값이고, ClickHouse 쪽이 느리거나 실패해도 값과 응답 시간은 달라지지 않는다.
   - 견주기는 응답 뒤에 일꾼 스레드가 한다(`BoundedShadowReadWorkers`). 서버마다 일꾼은 `METRIC_SHADOW_READ_WORKERS`(기본 2)개이고, 일꾼이 다 바쁘면 `METRIC_SHADOW_READ_WAITING_CAPACITY`(기본 200)건까지 줄을 세운다. 줄이 차면 그 조회는 견주지 않는다.
-  - 결과는 지표 `meterengine.metric.usage.shadow.read`에 `result` 태그로 쌓인다. `same` 같음, `different` 다른 줄이 있음(경고 로그에 앞의 10줄), `failed` ClickHouse 조회나 견주기가 실패함, `uncomputable` 범위를 넘는 숫자가 있거나 백분위의 소수가 48자리를 넘어 ClickHouse 구현이 계산하지 않음, `skipped` 일꾼의 줄이 차서 견주지 않음. 집계 함수 열 가지는 모두 계산한다.
+  - 처음 견줘 다르면 바로 다름으로 치지 않는다. 두 저장소에 묻는 때가 달라 그사이 저장된 이벤트만으로도 다를 수 있다. `METRIC_SHADOW_READ_RECHECK_DELAY`(기본 2초) 뒤에 두 저장소에 다시 묻되, 다름을 본 시각 전에 받은 이벤트만 집계하게 한다. 그때도 다르면 다름이다. 컨슈머가 그 시간보다 오래 밀려 있으면 저장이 덜 된 것도 다름으로 남는다.
+  - 결과는 지표 `meterengine.metric.usage.shadow.read`에 `result` 태그로 쌓인다. `same` 같음, `different` 다른 줄이 있음(경고 로그에 앞의 10줄), `failed` ClickHouse 조회나 견주기가 실패함, `uncomputable` 범위를 넘는 숫자가 있거나 백분위의 소수가 48자리를 넘어 ClickHouse 구현이 계산하지 않음, `skipped` 일꾼의 줄이 차서 견주지 않음, `settled` 처음에는 달랐지만 다시 견주니 같음. 집계 함수 열 가지는 모두 계산한다.
   - 읽는 곳을 옮기려면 `different`, `failed`, `uncomputable`, `skipped`가 늘지 않는 구간이 있어야 한다.
   - 단계 2를 아는 서버가 모두 올라간 뒤에 값을 2로 바꾼다. 모르는 단계를 읽은 서버는 던진다.
 - 이중 쓰기 단계부터는 두 저장소의 이벤트 수를 매일 04:30 KST에 견준다(`EventCountReconciliationScheduler`, 주기는 `meterengine.event.count-reconciliation-cron`). 받은 시각이 실행 5분 전까지인 이벤트를 도입사의 환경마다 세고, 다른 곳 없이 끝난 회차가 견준 끝에서 이어 간다(그런 회차가 없으면 처음부터). 수가 다른 곳은 경고 로그에 남고 실행 기록(`scheduled_job_run`, 작업 이름 `event_count_reconciliation`)의 실패 건수로 센다. 운영 현황과 경보에는 올리지 않는다.

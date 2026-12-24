@@ -3,9 +3,11 @@ package com.meterengine.metric.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -15,10 +17,11 @@ class BoundedShadowReadWorkersTest {
   private static final int ONE_WORKER = 1;
   private static final int ONE_WAITING = 1;
   private static final long WAIT_SECONDS = 5;
+  private static final Duration RECHECK_DELAY = Duration.ofMillis(300);
   private static final Runnable NOTHING = () -> {};
 
   private final BoundedShadowReadWorkers workers =
-      new BoundedShadowReadWorkers(ONE_WORKER, ONE_WAITING);
+      new BoundedShadowReadWorkers(ONE_WORKER, ONE_WAITING, RECHECK_DELAY);
   private final CountDownLatch workerStarted = new CountDownLatch(1);
   private final CountDownLatch workerMayFinish = new CountDownLatch(1);
 
@@ -80,6 +83,54 @@ class BoundedShadowReadWorkersTest {
   }
 
   @Test
+  void 미룬_일은_정해_둔_시간이_지난_뒤에_한다() throws InterruptedException {
+    AtomicLong finishedAtNanos = new AtomicLong();
+    CountDownLatch done = new CountDownLatch(1);
+    long submittedAtNanos = System.nanoTime();
+
+    workers.submitDelayed(
+        () -> {
+          finishedAtNanos.set(System.nanoTime());
+          done.countDown();
+        });
+
+    assertThat(done.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+    assertThat(Duration.ofNanos(finishedAtNanos.get() - submittedAtNanos))
+        .isGreaterThanOrEqualTo(RECHECK_DELAY);
+  }
+
+  @Test
+  void 미룬_일도_기다리는_동안_자리를_차지한다() {
+    workers.submitDelayed(NOTHING);
+    workers.submitDelayed(NOTHING);
+
+    assertThatThrownBy(() -> workers.submit(NOTHING))
+        .isInstanceOf(RejectedExecutionException.class);
+  }
+
+  @Test
+  void 자리가_없으면_미룬_일도_거절한다() throws InterruptedException {
+    keepWorkerBusy();
+    workers.submit(NOTHING);
+
+    assertThatThrownBy(() -> workers.submitDelayed(NOTHING))
+        .isInstanceOf(RejectedExecutionException.class);
+  }
+
+  @Test
+  void 미룬_일을_마치면_자리가_난다() throws InterruptedException {
+    CountDownLatch bothDone = new CountDownLatch(2);
+    workers.submitDelayed(bothDone::countDown);
+    workers.submitDelayed(bothDone::countDown);
+    assertThat(bothDone.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+    CountDownLatch nextDone = new CountDownLatch(1);
+
+    submitWhenRoomIsLeft(nextDone::countDown);
+
+    assertThat(nextDone.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
   void 닫으면_기다리던_일은_하지_않는다() throws InterruptedException {
     CountDownLatch waitingDone = new CountDownLatch(1);
     keepWorkerBusy();
@@ -97,6 +148,22 @@ class BoundedShadowReadWorkersTest {
 
     assertThatThrownBy(() -> workers.submit(NOTHING))
         .isInstanceOf(RejectedExecutionException.class);
+  }
+
+  // 일꾼은 일을 마친 바로 뒤에 자리를 내놓는다. 일이 끝났다는 신호와 자리가 나는 때 사이의 틈을 기다린다.
+  private void submitWhenRoomIsLeft(Runnable comparison) throws InterruptedException {
+    long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (true) {
+      try {
+        workers.submit(comparison);
+        return;
+      } catch (RejectedExecutionException withoutRoom) {
+        if (System.nanoTime() > deadlineNanos) {
+          throw withoutRoom;
+        }
+        Thread.onSpinWait();
+      }
+    }
   }
 
   private void keepWorkerBusy() throws InterruptedException {

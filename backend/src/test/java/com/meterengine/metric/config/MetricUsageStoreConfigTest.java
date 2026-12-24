@@ -24,6 +24,8 @@ import com.meterengine.metric.service.UsageByStore;
 import com.meterengine.metric.service.UsageReconciliation;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.List;
@@ -49,6 +51,7 @@ class MetricUsageStoreConfigTest {
   private static final long COMPARED_WITHIN_MILLISECONDS = 2_000;
   private static final int TWO_WORKERS = 2;
   private static final int ONE_WAITING = 1;
+  private static final Duration RECHECK_DELAY = Duration.ofMillis(300);
 
   private final ClickHouseGateway clickHouseGateway = mock(ClickHouseGateway.class);
   private final BillableMetricUsageRepository billableMetricUsageRepository =
@@ -135,6 +138,23 @@ class MetricUsageStoreConfigTest {
   }
 
   @Test
+  void 그림자_조회의_다시_견주기는_설정한_시간_뒤에_한다() {
+    CountDownLatch rechecked = new CountDownLatch(1);
+
+    contextWith(NOT_SHADOWING_READS)
+        .run(
+            context -> {
+              long submittedAtNanos = System.nanoTime();
+              context.getBean(BoundedShadowReadWorkers.class).submitDelayed(rechecked::countDown);
+
+              assertThat(rechecked.await(COMPARED_WITHIN_MILLISECONDS, TimeUnit.MILLISECONDS))
+                  .isTrue();
+              assertThat(Duration.ofNanos(System.nanoTime() - submittedAtNanos))
+                  .isGreaterThanOrEqualTo(RECHECK_DELAY);
+            });
+  }
+
+  @Test
   void 컨텍스트를_닫으면_그림자_조회의_일꾼도_닫힌다() {
     AtomicReference<BoundedShadowReadWorkers> workers = new AtomicReference<>();
 
@@ -188,7 +208,9 @@ class MetricUsageStoreConfigTest {
         .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
         .withBean(EventStoreTransition.class, () -> eventStoreTransition)
         .withBean(
-            ShadowReadProperties.class, () -> new ShadowReadProperties(TWO_WORKERS, ONE_WAITING))
+            ShadowReadProperties.class,
+            () -> new ShadowReadProperties(TWO_WORKERS, ONE_WAITING, RECHECK_DELAY))
+        .withBean(Clock.class, Clock::systemUTC)
         .withBean(MeterRegistry.class, SimpleMeterRegistry::new);
   }
 

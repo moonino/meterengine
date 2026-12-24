@@ -3,6 +3,7 @@ package com.meterengine.metric.repository;
 import com.meterengine.metric.dto.AggregatedQuantities;
 import com.meterengine.metric.dto.UsageDifference;
 import com.meterengine.metric.entity.BillableMetric;
+import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 // 응답은 기준 저장소의 값으로 한다. 그림자 조회를 켜면 같은 집계를 견주는 저장소에서도 내어 다른 줄을 기록한다.
 // 견주기는 일꾼에게 맡기고 바로 응답한다. 견주는 저장소가 느리거나 멈춰도 응답 시간은 그대로다.
+// 처음 견줘 다르면 바로 다름으로 치지 않고, 조금 뒤에 두 저장소에 다시 물어 그때도 다른 것만 다름으로 기록한다.
 public class ShadowedMetricUsageStore implements MetricUsageStore {
 
   private final MetricUsageStore primary;
@@ -18,18 +20,21 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
   private final ShadowReadSwitch shadowReadSwitch;
   private final ShadowReadRecorder shadowReadRecorder;
   private final ShadowReadWorkers shadowReadWorkers;
+  private final Clock clock;
 
   public ShadowedMetricUsageStore(
       MetricUsageStore primary,
       MetricUsageStore shadow,
       ShadowReadSwitch shadowReadSwitch,
       ShadowReadRecorder shadowReadRecorder,
-      ShadowReadWorkers shadowReadWorkers) {
+      ShadowReadWorkers shadowReadWorkers,
+      Clock clock) {
     this.primary = primary;
     this.shadow = shadow;
     this.shadowReadSwitch = shadowReadSwitch;
     this.shadowReadRecorder = shadowReadRecorder;
     this.shadowReadWorkers = shadowReadWorkers;
+    this.clock = clock;
   }
 
   @Override
@@ -56,17 +61,53 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
   }
 
   private void compareWithShadow(AggregatedQuantities primaryQuantities, UsageQuestion question) {
-    List<UsageDifference> differences;
+    recordingFailures(
+        question.metric(),
+        () -> {
+          List<UsageDifference> differences =
+              UsageComparison.differences(primaryQuantities, question.askTo(shadow));
+          if (differences.isEmpty()) {
+            shadowReadRecorder.recordComparison(question.metric(), differences);
+            return;
+          }
+          recheckLater(question);
+        });
+  }
+
+  // 두 저장소에 묻는 때가 달라, 그사이 저장된 이벤트만으로도 처음 견주기는 다를 수 있다.
+  // 다름을 본 시각 전에 받은 이벤트로 좁혀 두면, 그 이벤트들이 두 저장소에 다 들어간 뒤에는 언제 물어도 답이 같아야 한다.
+  private void recheckLater(UsageQuestion question) {
+    UsageQuestion settledQuestion = question.receivedBefore(OffsetDateTime.now(clock));
     try {
-      differences = UsageComparison.differences(primaryQuantities, question.askTo(shadow));
-    } catch (UncomputableUsageException uncomputable) {
-      shadowReadRecorder.recordUncomputable(question.metric(), uncomputable);
-      return;
-    } catch (RuntimeException shadowFailure) {
-      // 견주는 저장소는 아직 응답의 근거가 아니다. 그쪽 조회나 견주기가 실패해도 기준 저장소의 답은 나가야 한다.
-      shadowReadRecorder.recordFailure(question.metric(), shadowFailure);
-      return;
+      shadowReadWorkers.submitDelayed(() -> recheck(settledQuestion));
+    } catch (RejectedExecutionException withoutRoom) {
+      shadowReadRecorder.recordSkipped();
     }
-    shadowReadRecorder.recordComparison(question.metric(), differences);
+  }
+
+  private void recheck(UsageQuestion settledQuestion) {
+    recordingFailures(
+        settledQuestion.metric(),
+        () -> {
+          List<UsageDifference> differences =
+              UsageComparison.differences(
+                  settledQuestion.askTo(primary), settledQuestion.askTo(shadow));
+          if (differences.isEmpty()) {
+            shadowReadRecorder.recordSettled();
+            return;
+          }
+          shadowReadRecorder.recordComparison(settledQuestion.metric(), differences);
+        });
+  }
+
+  private void recordingFailures(BillableMetric metric, Runnable comparison) {
+    try {
+      comparison.run();
+    } catch (UncomputableUsageException uncomputable) {
+      shadowReadRecorder.recordUncomputable(metric, uncomputable);
+    } catch (RuntimeException comparisonFailure) {
+      // 견주는 저장소는 아직 응답의 근거가 아니다. 조회나 견주기가 실패하면 세어 두고 일꾼은 다음 일을 한다.
+      shadowReadRecorder.recordFailure(metric, comparisonFailure);
+    }
   }
 }

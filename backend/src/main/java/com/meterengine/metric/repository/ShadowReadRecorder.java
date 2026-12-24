@@ -18,6 +18,7 @@ public class ShadowReadRecorder {
   static final String FAILED = "failed";
   static final String UNCOMPUTABLE = "uncomputable";
   static final String SKIPPED = "skipped";
+  static final String SETTLED = "settled";
   // 고객이 많은 지표가 통째로 갈리면 줄이 수천 개다. 어디서 갈렸는지 찾기 시작할 만큼만 로그에 둔다.
   private static final int LOGGED_DIFFERENCES = 10;
 
@@ -28,6 +29,7 @@ public class ShadowReadRecorder {
   private final Counter failed;
   private final Counter uncomputable;
   private final Counter skipped;
+  private final Counter settled;
 
   public ShadowReadRecorder(MeterRegistry meterRegistry) {
     this.same = counterOf(meterRegistry, SAME);
@@ -35,6 +37,7 @@ public class ShadowReadRecorder {
     this.failed = counterOf(meterRegistry, FAILED);
     this.uncomputable = counterOf(meterRegistry, UNCOMPUTABLE);
     this.skipped = counterOf(meterRegistry, SKIPPED);
+    this.settled = counterOf(meterRegistry, SETTLED);
   }
 
   public void recordComparison(BillableMetric metric, List<UsageDifference> differences) {
@@ -60,6 +63,11 @@ public class ShadowReadRecorder {
   public void recordUncomputable(BillableMetric metric, UncomputableUsageException uncomputable) {
     this.uncomputable.increment();
     logger.info("그림자 조회를 견줄 수 없다. {}: {}", nameOf(metric), uncomputable.getMessage());
+  }
+
+  // 처음에는 달랐지만 다시 견주니 같다. 저장되던 이벤트가 만든 순간의 차이다. 같음과 따로 세어 얼마나 잦은지 본다.
+  public void recordSettled() {
+    settled.increment();
   }
 
   // 일꾼과 대기 줄이 찼을 때 난다. 그때 조회마다 로그를 남기면 밀린 서버를 더 누르므로 세기만 한다.

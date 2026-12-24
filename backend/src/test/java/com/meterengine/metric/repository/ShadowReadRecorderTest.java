@@ -73,6 +73,14 @@ class ShadowReadRecorderTest {
   }
 
   @Test
+  void 다시_견줘_같아진_조회는_다름이_아니라_가라앉음으로_센다() {
+    recorder.recordSettled();
+
+    assertThat(countOf(ShadowReadRecorder.SETTLED)).isEqualTo(1);
+    assertThat(countOf(ShadowReadRecorder.DIFFERENT)).isZero();
+  }
+
+  @Test
   void 다르다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
     recorder.recordComparison(metric, List.of(DIFFERENCE));
 

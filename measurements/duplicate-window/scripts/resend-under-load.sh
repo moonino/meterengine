@@ -20,14 +20,6 @@ WINDOW_COUNTER=meterengine_event_duplicate_window_total
 source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$REPOSITORY/measurements/dual-write/scripts/stores.sh"
 
-# 컨슈머 파드들의 지표에서 이름과 result가 맞는 줄의 값을 더한다. 그 지표가 없는 판이면 0이다.
-consumer_count() {
-  local consumer
-  for consumer in $(backend_pods | grep '^consumer-'); do
-    metrics_of "$consumer"
-  done | awk -v name="$1{" -v result="result=\"$2\"" 'index($1, name) == 1 && index($1, result) > 0 { sum += $2 } END { printf "%d", sum }'
-}
-
 # 창이 들어가기 전의 판에는 창의 지표가 없다. 그때 0을 "놓친 것이 없다"로 읽지 않게 가린다.
 window_counter_lines() {
   local consumer

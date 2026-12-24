@@ -61,6 +61,14 @@ change_stage() {
   postgres "UPDATE event_store_transition SET stage = $1, changed_at = now() RETURNING changed_at" | head -1
 }
 
+# 컨슈머 파드들의 지표에서 이름과 result가 맞는 줄의 값을 더한다. 그 지표가 없는 판이면 0이다.
+consumer_count() {
+  local consumer
+  for consumer in $(backend_pods | grep '^consumer-'); do
+    metrics_of "$consumer"
+  done | awk -v name="$1{" -v result="result=\"$2\"" 'index($1, name) == 1 && index($1, result) > 0 { sum += $2 } END { printf "%d", sum }'
+}
+
 consumer_storage_delay() {
   local consumer
   consumer=$(backend_pods | grep '^consumer-')

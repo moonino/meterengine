@@ -2,7 +2,7 @@ package com.meterengine.metric.config;
 
 import com.meterengine.event.api.EventStoreTransition;
 import com.meterengine.global.time.BillingMonth;
-import com.meterengine.metric.dto.UsageReconciliationResult;
+import com.meterengine.metric.dto.ReconciliationResult;
 import com.meterengine.metric.service.UsageReconciliation;
 import com.meterengine.scheduling.dto.ScheduledJobResult;
 import com.meterengine.scheduling.service.ScheduledJobRunService;
@@ -55,7 +55,7 @@ public class UsageReconciliationScheduler {
   private ScheduledJobResult reconcileUntil(OffsetDateTime slot) {
     OffsetDateTime settledAt = slot.minus(SETTLING_MARGIN);
     YearMonth thisMonth = YearMonth.from(settledAt.atZoneSameInstant(BillingMonth.ZONE));
-    UsageReconciliationResult result =
+    ReconciliationResult result =
         usageReconciliation
             .reconcile(thisMonth.minusMonths(1), settledAt)
             .plus(usageReconciliation.reconcile(thisMonth, settledAt));

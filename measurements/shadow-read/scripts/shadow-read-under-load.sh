@@ -42,6 +42,7 @@ while kill -0 "$load" 2> /dev/null; do
   reads_under_load=$((reads_under_load + 1))
 done
 wait "$load"
+wait_until_compared
 after_load=$(shadow_read_counts)
 echo "부하 중: 조회 ${reads_under_load}번, 견준 결과 $(shadow_reads_between "$before_load" "$after_load")"
 
@@ -49,6 +50,7 @@ wait_until_stored
 for _ in $(seq "$READS_AFTER_LOAD"); do
   read_usage > /dev/null
 done
+wait_until_compared
 echo "부하가 멈춘 뒤: 조회 ${READS_AFTER_LOAD}번, 견준 결과 $(shadow_reads_between "$after_load" "$(shadow_read_counts)")"
 echo "이벤트 $(postgres 'SELECT count(*) FROM event')건(PostgreSQL), $(clickhouse 'SELECT count() FROM event FINAL')건(ClickHouse)"
 

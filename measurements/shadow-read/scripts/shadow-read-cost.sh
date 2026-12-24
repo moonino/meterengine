@@ -29,6 +29,7 @@ measure_at() {
   before=$(shadow_read_counts)
   echo "== ${round}번째, 단계 ${stage}"
   "$REPOSITORY/measurements/local-baseline/scripts/measure-reads.sh" "shadow-read-cost-$stage-$round-$(date +%H%M%S)" | tail -n "$(echo "$READS" | tr ',' '\n' | wc -l)"
+  wait_until_compared
   after=$(shadow_read_counts)
   echo "견준 결과: $(shadow_reads_between "$before" "$after")"
 }

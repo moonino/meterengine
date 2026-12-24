@@ -26,15 +26,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 abstract class MetricUsageStoreContractTest {
 
-  private static final String EVENT_TYPE = "llm_request";
-  private static final String TARGET_PROPERTY = "tokens";
+  protected static final String EVENT_TYPE = "llm_request";
+  protected static final String TARGET_PROPERTY = "tokens";
   private static final String DIMENSION_PROPERTY = "model";
   private static final OffsetDateTime MONTH_START =
       OffsetDateTime.parse("2026-12-01T00:00:00+09:00");
   private static final OffsetDateTime MONTH_END = OffsetDateTime.parse("2027-01-01T00:00:00+09:00");
-  private static final OffsetDateTime IN_MONTH = MONTH_START.plusDays(10);
+  protected static final OffsetDateTime IN_MONTH = MONTH_START.plusDays(10);
   private static final OffsetDateTime CUTOFF = MONTH_END.plusDays(3);
-  private static final Instant ACCEPTED_BEFORE_CUTOFF = IN_MONTH.plusSeconds(1).toInstant();
+  protected static final Instant ACCEPTED_BEFORE_CUTOFF = IN_MONTH.plusSeconds(1).toInstant();
   private static final Collection<UUID> EVERY_CUSTOMER = null;
 
   protected abstract MetricUsageStore metricUsageStore();
@@ -128,6 +128,27 @@ abstract class MetricUsageStoreContractTest {
 
     assertThat(average.rawQuantityNumerator()).isEqualByComparingTo("4");
     assertThat(average.rawQuantityDenominator()).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void avg는_숫자가_아닌_값을_분모에_넣지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 4}");
+    store(customer, "tx-text", "{\"tokens\": \"7\"}");
+    store(customer, "tx-missing", "{\"other\": 5}");
+
+    assertThat(totalOf(customer, "avg").rawQuantityDenominator()).isEqualByComparingTo("1");
+  }
+
+  @Test
+  void 숫자인_값이_하나도_없는_고객은_sum의_결과에_없다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-text", "{\"tokens\": \"7\"}");
+
+    AggregatedQuantities quantities =
+        aggregate(metric(customer, "sum", List.of()), CUTOFF, EVERY_CUSTOMER);
+
+    assertThat(quantities.totalByCustomerId()).isEmpty();
   }
 
   @Test
@@ -318,7 +339,7 @@ abstract class MetricUsageStoreContractTest {
     assertThat(quantities.dimensionUsagesByCustomerId()).isEmpty();
   }
 
-  private DimensionUsage totalOf(CustomerKey customer, String aggregation) {
+  protected DimensionUsage totalOf(CustomerKey customer, String aggregation) {
     return aggregate(metric(customer, aggregation, List.of()), CUTOFF, EVERY_CUSTOMER)
         .totalByCustomerId()
         .get(customer.customerId());
@@ -349,7 +370,7 @@ abstract class MetricUsageStoreContractTest {
         dimensionProperties);
   }
 
-  private void store(CustomerKey customer, String transactionId, String properties) {
+  protected void store(CustomerKey customer, String transactionId, String properties) {
     store(
         insertion(
             customer, transactionId, EVENT_TYPE, properties, IN_MONTH, ACCEPTED_BEFORE_CUTOFF));

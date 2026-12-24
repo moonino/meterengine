@@ -392,6 +392,8 @@ unset SESSION
   - 읽는 곳을 옮기려면 `different`, `failed`, `uncomputable`이 늘지 않는 구간이 있어야 한다.
   - 단계 2를 아는 서버가 모두 올라간 뒤에 값을 2로 바꾼다. 모르는 단계를 읽은 서버는 던진다.
 - 이중 쓰기 단계부터는 두 저장소의 이벤트 수를 매일 04:30 KST에 견준다(`EventCountReconciliationScheduler`, 주기는 `meterengine.event.count-reconciliation-cron`). 받은 시각이 실행 5분 전까지인 이벤트를 도입사의 환경마다 세고, 다른 곳 없이 끝난 회차가 견준 끝에서 이어 간다(그런 회차가 없으면 처음부터). 수가 다른 곳은 경고 로그에 남고 실행 기록(`scheduled_job_run`, 작업 이름 `event_count_reconciliation`)의 실패 건수로 센다. 운영 현황과 경보에는 올리지 않는다.
+- 중복 확인 창(`DuplicateWindow`)은 저장한 이벤트의 번호를 정한 시간만큼 Redis에 기억해 다시 온 번호를 저장 전에 가려내는 것이다. Redis 구현(`RedisDuplicateWindow`)은 번호 하나를 키 `dup:<도입사>:<환경>:<transaction_id>` 하나로 두고 만료 시간을 창의 크기로 건다. 지금은 코드만 있고 컨슈머에 붙이지 않았다. 서버는 Redis 없이 뜬다.
+  - Redis는 `RedisGateway`로만 부른다. 답이 3초 안에 오지 않으면 실패로 던진다.
 
 ### 웹훅
 

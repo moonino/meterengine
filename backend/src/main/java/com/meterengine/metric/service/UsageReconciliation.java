@@ -49,7 +49,7 @@ public class UsageReconciliation {
   }
 
   // 집계 마감 시각 뒤에 받은 이벤트는 청구에 들어가지 않는다. 청구가 쓰는 것과 같은 사용량을 견준다.
-  private static OffsetDateTime receivedBefore(YearMonth month, OffsetDateTime settledAt) {
+  public static OffsetDateTime receivedBefore(YearMonth month, OffsetDateTime settledAt) {
     OffsetDateTime cutoff = BillableMetricUsageService.cutoffAt(month);
     return settledAt.isBefore(cutoff) ? settledAt : cutoff;
   }

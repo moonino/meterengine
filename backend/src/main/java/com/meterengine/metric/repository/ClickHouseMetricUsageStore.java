@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,30 +28,58 @@ import tools.jackson.databind.json.JsonMapper;
 public class ClickHouseMetricUsageStore implements MetricUsageStore {
 
   private static final String COUNT = "count";
-  private static final Map<String, Function<UsageGroup, Quantity>> QUANTITY_READERS =
+  private static final String EVERY_EVENT = "1";
+  private static final String NUMBERS_ONLY = "isNotNull(decimal_value) OR is_oversized";
+
+  private static final QuantityColumn EVENT_COUNT = new QuantityColumn("events", "count()");
+  private static final QuantityColumn DECIMAL_SUM =
+      new QuantityColumn("decimal_sum", "sum(decimal_value)");
+  // 합의 소수 자릿수는 PostgreSQL처럼 가장 긴 값을 따른다. ClickHouse는 십진수를 글자로 낼 때 끝의 0을 지운다.
+  private static final QuantityColumn SUM_FRACTION_DIGITS =
+      new QuantityColumn("sum_fraction_digits", "max(fraction_digits)");
+  // 가장 작은(큰) 값은 글자 그대로 돌려줘 자릿수를 지킨다.
+  private static final QuantityColumn SMALLEST_TEXT =
+      new QuantityColumn("smallest_text", "argMin(target_text, decimal_value)");
+  private static final QuantityColumn LARGEST_TEXT =
+      new QuantityColumn("largest_text", "argMax(target_text, decimal_value)");
+
+  private static final Map<String, UsageAggregation> AGGREGATION_BY_NAME =
       Map.of(
           "sum",
-          group -> Quantity.whole(group.decimalSum()),
+          new UsageAggregation(
+              NUMBERS_ONLY,
+              List.of(DECIMAL_SUM, SUM_FRACTION_DIGITS),
+              group -> Quantity.whole(decimalSumOf(group))),
           COUNT,
-          group -> Quantity.whole(group.eventCount()),
+          new UsageAggregation(
+              EVERY_EVENT,
+              List.of(EVENT_COUNT),
+              group -> Quantity.whole(group.decimal(EVENT_COUNT))),
           "min",
-          group -> Quantity.whole(new BigDecimal(group.smallestText())),
+          new UsageAggregation(
+              NUMBERS_ONLY,
+              List.of(SMALLEST_TEXT),
+              group -> Quantity.whole(group.decimal(SMALLEST_TEXT))),
           "max",
-          group -> Quantity.whole(new BigDecimal(group.largestText())),
+          new UsageAggregation(
+              NUMBERS_ONLY,
+              List.of(LARGEST_TEXT),
+              group -> Quantity.whole(group.decimal(LARGEST_TEXT))),
           "avg",
-          group -> Quantity.fraction(group.decimalSum(), group.eventCount()));
+          new UsageAggregation(
+              NUMBERS_ONLY,
+              List.of(DECIMAL_SUM, SUM_FRACTION_DIGITS, EVENT_COUNT),
+              group -> Quantity.fraction(decimalSumOf(group), group.decimal(EVENT_COUNT))));
   private static final TypeReference<Map<String, Object>> DIMENSION_VALUES_TYPE =
       new TypeReference<>() {};
 
-  private static final String EVERY_EVENT = "1";
-  private static final String NUMBERS_ONLY = "isNotNull(decimal_value) OR is_oversized";
   private static final String EVERY_CUSTOMER = "";
   private static final String CHOSEN_CUSTOMERS = "AND customer_id IN {customer_ids:Array(UUID)}";
 
   // 병합 전에는 같은 행이 둘 보일 수 있어 FINAL로 줄인다.
   // 30은 event.sql의 decimal_properties가 약속하는 소수 자릿수다. 그 열에 이름이 있는 값만 십진수로 바꾼다.
   // 조합은 dimension_keys로 묶는다. 숫자는 십진수로 바꾼 글자를 써서 1과 1.0이 같은 조합이 된다.
-  // 합의 소수 자릿수는 PostgreSQL처럼 가장 긴 값을 따르므로 글자에서 점 뒤의 길이를 함께 낸다.
+  // 수량을 내는 열은 집계마다 다르다(UsageAggregation). 쓰지 않는 계산을 조회에 넣지 않는다.
   private static final String AGGREGATE =
       """
       SELECT
@@ -59,12 +88,8 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
         concat('{', arrayStringConcat(arrayMap(
           (name, text) -> concat(toJSONString(name), ':', text),
           {dimension_properties:Array(String)}, any(dimension_texts)), ','), '}') AS dimension_values,
-        count() AS events,
         countIf(is_oversized) AS oversized_events,
-        toString(sum(decimal_value)) AS decimal_sum,
-        max(fraction_digits) AS sum_fraction_digits,
-        argMin(target_text, decimal_value) AS smallest_text,
-        argMax(target_text, decimal_value) AS largest_text
+        %s
       FROM (
         SELECT
           customer_id,
@@ -110,7 +135,7 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
       OffsetDateTime end,
       OffsetDateTime receivedBefore,
       Collection<UUID> customerIds) {
-    Function<UsageGroup, Quantity> quantityReader = quantityReaderOf(metric);
+    UsageAggregation aggregation = aggregationOf(metric);
     Map<String, Object> parameters = new HashMap<>();
     parameters.put("target_property", Objects.requireNonNullElse(metric.getTargetProperty(), ""));
     parameters.put("dimension_properties", metric.getDimensionProperties());
@@ -126,15 +151,18 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
     }
     String query =
         AGGREGATE.formatted(
+            aggregation.selectedQuantityColumns(),
             customerIds == null ? EVERY_CUSTOMER : CHOSEN_CUSTOMERS,
-            COUNT.equals(metric.getAggregation()) ? EVERY_EVENT : NUMBERS_ONLY);
+            aggregation.eligibleEvents());
     // 래퍼는 행을 읽다 난 예외를 조회 실패로 감싼다. 계산할 수 없다는 판단은 행을 다 읽은 뒤에 한다.
-    List<UsageGroup> groups = clickHouseGateway.query(query, parameters, UsageGroup::of);
+    List<UsageGroup> groups =
+        clickHouseGateway.query(
+            query, parameters, record -> UsageGroup.of(record, aggregation.quantityColumns()));
     Map<UUID, DimensionUsage> totalByCustomerId = new HashMap<>();
     Map<UUID, List<DimensionUsage>> dimensionUsagesByCustomerId = new HashMap<>();
     for (UsageGroup group : groups) {
       requireComputable(group, metric);
-      Quantity quantity = quantityReader.apply(group);
+      Quantity quantity = aggregation.quantityReader().apply(group);
       if (group.total()) {
         totalByCustomerId.put(group.customerId(), usage(Map.of(), quantity, metric));
       } else {
@@ -146,13 +174,17 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
     return new AggregatedQuantities(totalByCustomerId, dimensionUsagesByCustomerId);
   }
 
-  private static Function<UsageGroup, Quantity> quantityReaderOf(BillableMetric metric) {
-    Function<UsageGroup, Quantity> quantityReader = QUANTITY_READERS.get(metric.getAggregation());
-    if (quantityReader == null) {
+  private static UsageAggregation aggregationOf(BillableMetric metric) {
+    UsageAggregation aggregation = AGGREGATION_BY_NAME.get(metric.getAggregation());
+    if (aggregation == null) {
       throw new UncomputableUsageException(
           "ClickHouse에서 아직 계산하지 않는 집계다: " + metric.getAggregation());
     }
-    return quantityReader;
+    return aggregation;
+  }
+
+  private static BigDecimal decimalSumOf(UsageGroup group) {
+    return group.decimal(DECIMAL_SUM).setScale(group.decimal(SUM_FRACTION_DIGITS).intValueExact());
   }
 
   // 건수는 값을 읽지 않으므로 범위를 넘는 숫자가 있어도 셀 수 있다.
@@ -180,38 +212,50 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
         quantity.denominator());
   }
 
+  // 집계마다 다른 것 셋이다: 집계에 넣을 이벤트, 조회에 더할 열, 그 열에서 수량을 읽는 방법.
+  private record UsageAggregation(
+      String eligibleEvents,
+      List<QuantityColumn> quantityColumns,
+      Function<UsageGroup, Quantity> quantityReader) {
+
+    String selectedQuantityColumns() {
+      return quantityColumns.stream()
+          .map(QuantityColumn::selected)
+          .collect(Collectors.joining(",\n"));
+    }
+  }
+
+  // 수량을 내는 데 쓰는 열 하나다. 값을 글자로 받아 자릿수를 잃지 않는다.
+  private record QuantityColumn(String name, String expression) {
+
+    String selected() {
+      return "toString(%s) AS %s".formatted(expression, name);
+    }
+  }
+
   // 조회 결과의 한 줄이다. 고객 전체이거나 고객의 속성 값 조합 하나다.
   private record UsageGroup(
       UUID customerId,
       boolean total,
       String dimensionValuesJson,
-      long events,
       long oversizedEventCount,
-      String decimalSumText,
-      long sumFractionDigits,
-      String smallestText,
-      String largestText) {
+      Map<QuantityColumn, String> textByQuantityColumn) {
 
-    static UsageGroup of(ClickHouseRecord record) {
+    static UsageGroup of(ClickHouseRecord record, List<QuantityColumn> quantityColumns) {
+      Map<QuantityColumn, String> textByQuantityColumn = new HashMap<>();
+      for (QuantityColumn column : quantityColumns) {
+        textByQuantityColumn.put(column, record.string(column.name()));
+      }
       return new UsageGroup(
           record.uuid("customer_id"),
           record.integer("is_total") == 1,
           record.string("dimension_values"),
-          record.integer("events"),
           record.integer("oversized_events"),
-          record.string("decimal_sum"),
-          record.integer("sum_fraction_digits"),
-          record.string("smallest_text"),
-          record.string("largest_text"));
+          textByQuantityColumn);
     }
 
-    // ClickHouse는 십진수를 글자로 낼 때 끝의 0을 지운다. 자릿수를 되돌린다.
-    BigDecimal decimalSum() {
-      return new BigDecimal(decimalSumText).setScale(Math.toIntExact(sumFractionDigits));
-    }
-
-    BigDecimal eventCount() {
-      return BigDecimal.valueOf(events);
+    BigDecimal decimal(QuantityColumn column) {
+      return new BigDecimal(textByQuantityColumn.get(column));
     }
   }
 

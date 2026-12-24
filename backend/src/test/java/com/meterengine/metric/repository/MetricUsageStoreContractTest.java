@@ -230,6 +230,116 @@ abstract class MetricUsageStoreContractTest {
     assertThat(totalOf(customer, "last").rawQuantity()).isEqualByComparingTo("1");
   }
 
+  // 가운데 자리는 (값의 수 - 1) x 50 x 0.01이다. 자리가 정수여도 결과의 소수 자릿수는 그 곱을 따른다.
+  @Test
+  void median은_값이_홀수_개면_가운데_값을_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 3}");
+    store(customer, "tx-3", "{\"tokens\": 2}");
+
+    assertThat(totalOf(customer, "median").rawQuantity()).isEqualTo(new BigDecimal("2.00"));
+  }
+
+  @Test
+  void median은_값이_짝수_개면_가운데_두_값의_사이를_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 20}");
+    store(customer, "tx-2", "{\"tokens\": 10}");
+
+    assertThat(totalOf(customer, "median").rawQuantity()).isEqualTo(new BigDecimal("15.00"));
+  }
+
+  // 글자 순서로 세우면 9가 100보다 뒤에 온다.
+  @Test
+  void median은_값을_숫자_크기로_줄_세운다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 100}");
+    store(customer, "tx-2", "{\"tokens\": 9}");
+    store(customer, "tx-3", "{\"tokens\": 10}");
+
+    assertThat(totalOf(customer, "median").rawQuantity()).isEqualByComparingTo("10");
+  }
+
+  @Test
+  void median은_숫자가_아닌_값을_줄에_넣지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-text", "{\"tokens\": \"2\"}");
+    store(customer, "tx-3", "{\"tokens\": 5}");
+
+    assertThat(totalOf(customer, "median").rawQuantity()).isEqualByComparingTo("3");
+  }
+
+  // 자리는 (5 - 1) x 95 x 0.01 = 3.80이다. 넷째 값 40에서 다섯째 값 50 쪽으로 0.80만큼 간다.
+  @Test
+  void percentile은_자리의_두_값_사이를_비율대로_메운다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 50}");
+    store(customer, "tx-2", "{\"tokens\": 10}");
+    store(customer, "tx-3", "{\"tokens\": 40}");
+    store(customer, "tx-4", "{\"tokens\": 20}");
+    store(customer, "tx-5", "{\"tokens\": 30}");
+
+    assertThat(percentileOf(customer, "95").rawQuantity()).isEqualTo(new BigDecimal("48.00"));
+  }
+
+  @Test
+  void percentile의_소수_자릿수는_값과_자리의_자릿수를_더한_만큼이다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1.5}");
+    store(customer, "tx-2", "{\"tokens\": 2.25}");
+
+    assertThat(percentileOf(customer, "50").rawQuantity()).isEqualTo(new BigDecimal("1.8750"));
+  }
+
+  @Test
+  void percentile이_0이면_가장_작은_값을_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 7}");
+    store(customer, "tx-2", "{\"tokens\": 3}");
+
+    assertThat(percentileOf(customer, "0").rawQuantity()).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void percentile이_100이면_가장_큰_값을_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 7}");
+    store(customer, "tx-2", "{\"tokens\": 3}");
+
+    assertThat(percentileOf(customer, "100").rawQuantity()).isEqualByComparingTo("7");
+  }
+
+  @Test
+  void percentile은_소수로_적은_백분위도_그대로_계산한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 0}");
+    store(customer, "tx-2", "{\"tokens\": 1000}");
+
+    assertThat(percentileOf(customer, "99.5").rawQuantity()).isEqualTo(new BigDecimal("995.000"));
+  }
+
+  @Test
+  void percentile은_긴_숫자도_자릿수를_잃지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 9007199254740993.000000000000000001}");
+    store(customer, "tx-2", "{\"tokens\": 9007199254740993.000000000000000003}");
+
+    assertThat(percentileOf(customer, "50").rawQuantity())
+        .isEqualByComparingTo("9007199254740993.000000000000000002");
+  }
+
+  // 100을 지수로 적으면 BigDecimal의 소수 자릿수가 음수다. 그래도 100으로 적은 것과 답이 같아야 한다.
+  @Test
+  void percentile은_백분위를_지수로_적어도_답의_자릿수가_같다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 2}");
+
+    assertThat(percentileOf(customer, "1E+2").rawQuantity()).isEqualTo(new BigDecimal("2.00"));
+  }
+
   @Test
   void 숫자인_값이_하나도_없는_고객은_sum의_결과에_없다() {
     CustomerKey customer = customerOfNewOrganization();
@@ -433,6 +543,23 @@ abstract class MetricUsageStoreContractTest {
     return aggregate(metric(customer, aggregation, List.of()), CUTOFF, EVERY_CUSTOMER)
         .totalByCustomerId()
         .get(customer.customerId());
+  }
+
+  protected DimensionUsage percentileOf(CustomerKey customer, String percentile) {
+    BillableMetric metric =
+        new BillableMetric(
+            customer.organizationId(),
+            "metric",
+            "지표",
+            EVENT_TYPE,
+            "percentile",
+            TARGET_PROPERTY,
+            List.of(),
+            BigDecimal.ONE,
+            "none",
+            0,
+            new BigDecimal(percentile));
+    return aggregate(metric, CUTOFF, EVERY_CUSTOMER).totalByCustomerId().get(customer.customerId());
   }
 
   private List<DimensionUsage> dimensionUsagesOf(CustomerKey customer, String aggregation) {

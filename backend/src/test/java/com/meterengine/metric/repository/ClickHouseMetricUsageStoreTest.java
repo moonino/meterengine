@@ -29,6 +29,8 @@ class ClickHouseMetricUsageStoreTest extends MetricUsageStoreContractTest {
   private static final UUID NO_ENVIRONMENT = null;
   // 정수부가 41자리다. ClickHouse에서 계산하는 범위(37자리)를 넘는다.
   private static final String BEYOND_DECIMAL_RANGE = "1e40";
+  // 정수부가 51자리다. 계산하는 범위뿐 아니라 ClickHouse의 십진수 형(정수부 46자리)에도 담기지 않는다.
+  private static final String BEYOND_DECIMAL_TYPE = "1e50";
 
   private static final ClickHouseContainer CLICKHOUSE =
       new ClickHouseContainer("clickhouse/clickhouse-server:26.8");
@@ -157,14 +159,48 @@ class ClickHouseMetricUsageStoreTest extends MetricUsageStoreContractTest {
         .isInstanceOf(UncomputableUsageException.class);
   }
 
+  // 형에 담기지 않는 숫자를 줄에 세우면 조회가 깨진다. 고장(조회 실패)이 아니라 계산하지 않음으로 답해야 한다.
   @Test
-  void 아직_옮기지_않은_집계는_계산하지_않는다() {
+  void median은_십진수_형에_담기지_않는_숫자만_있어도_계산하지_않음으로_답한다() {
     CustomerKey customer = customerOfNewOrganization();
-    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-oversized", "{\"tokens\": %s}".formatted(BEYOND_DECIMAL_TYPE));
 
     assertThatThrownBy(() -> totalOf(customer, "median"))
         .isInstanceOf(UncomputableUsageException.class)
-        .hasMessageContaining("median");
+        .hasMessageContaining(TARGET_PROPERTY);
+  }
+
+  // 자리를 정수로 계산하는 범위를 넘으면 틀린 자리를 집는다. 틀린 값을 내느니 계산하지 않는다.
+  @Test
+  void 백분위의_소수_자릿수가_너무_길면_계산하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    String percentileOfFortyNineFractionDigits = "50." + "0".repeat(48) + "1";
+
+    assertThatThrownBy(() -> percentileOf(customer, percentileOfFortyNineFractionDigits))
+        .isInstanceOf(UncomputableUsageException.class)
+        .hasMessageContaining("백분위");
+  }
+
+  @Test
+  void 백분위의_소수_자릿수가_한도와_같으면_계산한다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 3}");
+    String percentileOfFortyEightFractionDigits = "50." + "0".repeat(48);
+
+    assertThat(percentileOf(customer, percentileOfFortyEightFractionDigits).rawQuantity())
+        .isEqualByComparingTo("2");
+  }
+
+  @Test
+  void 모르는_집계는_계산하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+
+    assertThatThrownBy(() -> totalOf(customer, "mode"))
+        .isInstanceOf(UncomputableUsageException.class)
+        .hasMessageContaining("mode");
   }
 
   private static String eventTableDefinition() {

@@ -377,7 +377,7 @@ unset SESSION
 - `customer`가 아래층이고 `event`, `metric`, `invoice`가 그것을 쓴다. 역방향은 고객 삭제가 이벤트와 결제 기록 유무를 묻는 `customer` -> `event`, `customer` -> `payment`다. 미터 수정과 삭제는 이벤트 유무를 `event`에, 삭제는 단가 유무를 `pricing`에 묻는다(`metric` -> `event`, `metric` -> `pricing`). 결제 요청은 인보이스를 `invoice`에서 읽고, 토스 시크릿 키와 빌링키는 `global.crypto`로 암호화해 저장한다(`payment` -> `invoice`, `global.crypto`). 인보이스 확정은 도입사 이름을 `organization`에서 읽고 청구 메일을 `mail`에 남긴다(`invoice` -> `organization`, `invoice` -> `mail`). 자동 확정은 `scheduling`의 실행기로 돈다(`invoice` -> `scheduling`).
 - 인증은 키와 세션 검증을 `apikey`, `account`에, 도입사 상태를 `organization`에 묻는다(`global.security` -> `apikey`, `account`, `organization`). 로그인, 가입, 사용자 목록, 부트스트랩은 도입사를 `organization`에서 읽거나 넣고, 부트스트랩은 콘솔 키를 `apikey`에 넣는다(`account` -> `organization`, `apikey`). 가입 인증 메일은 `mail`의 발송 포트로 보낸다(`account` -> `mail`). 소속 추가는 사용자를 확인한다(`organization` -> `account`).
 - 웹훅 발송은 예약 작업 실행기를 쓰고 비밀값을 `global.crypto`로 풀며 엔드포인트 변경을 감사 기록에 남긴다(`webhook` -> `scheduling`, `global.crypto`, `audit`). 운영 현황은 도입사, 결제, 웹훅, 예약 작업 표를 SQL로 직접 센다. 결제 수는 live 결제만, 웹훅 실패 수는 test 환경 전송을 빼고 센다. 웹훅 전송 지표 `meterengine.webhook.delivery`는 `environment`(legacy, test, live) 태그를 붙인다.
-- 이벤트 저장소를 ClickHouse로 옮기는 단계는 `event_store_transition` 표의 한 줄에 있다(0 전환 전, 1 이중 쓰기). 서버는 읽은 지 5초가 지나면 다시 읽고(`EventStoreStageCache`), 읽은 단계의 번호를 지표 `meterengine.event.store.stage`로 낸다. 값을 바꾸는 데 배포나 재시작이 필요 없다.
+- 이벤트 저장소를 ClickHouse로 옮기는 단계는 `event_store_transition` 표의 한 줄에 있다(0 전환 전, 1 이중 쓰기, 2 그림자 조회). 서버는 읽은 지 5초가 지나면 다시 읽고(`EventStoreStageCache`), 읽은 단계의 번호를 지표 `meterengine.event.store.stage`로 낸다. 값을 바꾸는 데 배포나 재시작이 필요 없다.
   - 컨슈머는 `EventStore`로 `StagedEventStore`를 받는다. 단계 1에서는 같은 묶음을 PostgreSQL에 먼저, 이어서 ClickHouse에 넣는다. 넣은 것과 중복의 판정은 PostgreSQL을 따른다.
   - ClickHouse에 넣다 실패하면 던져서 PostgreSQL의 트랜잭션을 되돌리고 같은 묶음을 다시 읽는다. 두 저장소 모두 없는 것만 넣으므로 다시 넣어도 건수가 같다.
   - ClickHouse에서 이미 있는 이벤트를 찾을 때는 키를 나눠 보낸다(`TransactionKeyLookups`). ClickHouse가 HTTP 매개변수 하나를 부호화된 길이로 131,072자까지만 받기 때문이다. 한 번에 키 2,000개, transaction_id 목록 100,000자까지다.
@@ -387,6 +387,10 @@ unset SESSION
   - 어디까지 옮겼는지는 `event_backfill` 표의 한 줄에 있다. 처음 시작한 시각(`received_end_at`)보다 앞에 받은 이벤트만 옮기고, 다시 돌리면 적어 둔 자리 다음부터 이어 간다.
   - 단계가 0이거나 단계를 바꾼 지 30초가 지나지 않았으면 던지고 시작하지 않는다. 서버는 0이 아닌 코드로 끝난다.
   - 속성은 PostgreSQL이 jsonb로 정리한 글자로 들어간다. 이중 쓰기가 넣은 글자와 키 차례와 띄어쓰기가 다를 수 있고, 값과 숫자의 자릿수는 같다.
+- 단계 2에서는 사용량을 낼 때마다 같은 집계를 ClickHouse에서도 내어 견준다(`ShadowedMetricUsageStore`). 응답은 PostgreSQL의 값이고, ClickHouse 쪽이 느리거나 실패해도 값은 달라지지 않는다. 다만 견주기가 끝난 뒤에 응답하므로 ClickHouse 조회 시간만큼 응답이 늦어진다.
+  - 결과는 지표 `meterengine.metric.usage.shadow.read`에 `result` 태그로 쌓인다. `same` 같음, `different` 다른 줄이 있음(경고 로그에 앞의 10줄), `failed` ClickHouse 조회나 견주기가 실패함, `uncomputable` ClickHouse 구현이 계산하지 않는 집계나 범위를 넘는 숫자라 견주지 못함.
+  - 읽는 곳을 옮기려면 `different`, `failed`, `uncomputable`이 늘지 않는 구간이 있어야 한다.
+  - 단계 2를 아는 서버가 모두 올라간 뒤에 값을 2로 바꾼다. 모르는 단계를 읽은 서버는 던진다.
 - 이중 쓰기 단계부터는 두 저장소의 이벤트 수를 매일 04:30 KST에 견준다(`EventCountReconciliationScheduler`, 주기는 `meterengine.event.count-reconciliation-cron`). 받은 시각이 실행 5분 전까지인 이벤트를 도입사의 환경마다 세고, 다른 곳 없이 끝난 회차가 견준 끝에서 이어 간다(그런 회차가 없으면 처음부터). 수가 다른 곳은 경고 로그에 남고 실행 기록(`scheduled_job_run`, 작업 이름 `event_count_reconciliation`)의 실패 건수로 센다. 운영 현황과 경보에는 올리지 않는다.
 
 ### 웹훅

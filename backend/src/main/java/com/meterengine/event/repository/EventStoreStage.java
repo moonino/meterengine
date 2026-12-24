@@ -5,7 +5,8 @@ import java.util.Arrays;
 // 이벤트 저장소를 PostgreSQL에서 ClickHouse로 옮기는 단계다. 코드가 아는 단계만 둔다.
 public enum EventStoreStage {
   BEFORE_TRANSITION(0),
-  DUAL_WRITE(1);
+  DUAL_WRITE(1),
+  SHADOW_READ(2);
 
   private final int number;
 
@@ -27,5 +28,9 @@ public enum EventStoreStage {
 
   public boolean writesToClickHouse() {
     return this != BEFORE_TRANSITION;
+  }
+
+  public boolean shadowsReads() {
+    return this == SHADOW_READ;
   }
 }

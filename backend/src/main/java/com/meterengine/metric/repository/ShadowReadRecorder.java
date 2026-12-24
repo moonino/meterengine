@@ -8,7 +8,7 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-// 그림자 조회의 결과를 남긴다. 읽는 곳을 옮겨도 되는지는 다름과 실패가 0인 구간으로 판단한다.
+// 그림자 조회의 결과를 남긴다. 읽는 곳을 옮겨도 되는지는 다름, 실패, 견줄 수 없음이 0인 구간으로 판단한다.
 public class ShadowReadRecorder {
 
   static final String SHADOW_READ_COUNTER_NAME = "meterengine.metric.usage.shadow.read";
@@ -16,6 +16,7 @@ public class ShadowReadRecorder {
   static final String SAME = "same";
   static final String DIFFERENT = "different";
   static final String FAILED = "failed";
+  static final String UNCOMPUTABLE = "uncomputable";
   // 고객이 많은 지표가 통째로 갈리면 줄이 수천 개다. 어디서 갈렸는지 찾기 시작할 만큼만 로그에 둔다.
   private static final int LOGGED_DIFFERENCES = 10;
 
@@ -24,11 +25,13 @@ public class ShadowReadRecorder {
   private final Counter same;
   private final Counter different;
   private final Counter failed;
+  private final Counter uncomputable;
 
   public ShadowReadRecorder(MeterRegistry meterRegistry) {
     this.same = counterOf(meterRegistry, SAME);
     this.different = counterOf(meterRegistry, DIFFERENT);
     this.failed = counterOf(meterRegistry, FAILED);
+    this.uncomputable = counterOf(meterRegistry, UNCOMPUTABLE);
   }
 
   public void recordComparison(BillableMetric metric, List<UsageDifference> differences) {
@@ -48,6 +51,12 @@ public class ShadowReadRecorder {
   public void recordFailure(BillableMetric metric, RuntimeException shadowFailure) {
     failed.increment();
     logger.warn("그림자 조회를 견주지 못했다. 지표 {}", metric.getId(), shadowFailure);
+  }
+
+  // 견주는 저장소가 틀린 값을 내는 대신 계산을 거절한 것이다. 고장(실패)과 섞으면 읽는 곳을 옮기기 전에 남은 일을 셀 수 없다.
+  public void recordUncomputable(BillableMetric metric, UncomputableUsageException uncomputable) {
+    this.uncomputable.increment();
+    logger.info("그림자 조회를 견줄 수 없다. 지표 {}: {}", metric.getId(), uncomputable.getMessage());
   }
 
   private static Counter counterOf(MeterRegistry meterRegistry, String result) {

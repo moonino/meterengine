@@ -35,4 +35,21 @@ class EventStoreStageTest {
   void 이중_쓰기에서는_ClickHouse에도_쓴다() {
     assertThat(EventStoreStage.DUAL_WRITE.writesToClickHouse()).isTrue();
   }
+
+  @Test
+  void 번호_2는_그림자_조회다() {
+    assertThat(EventStoreStage.of(2)).isEqualTo(EventStoreStage.SHADOW_READ);
+  }
+
+  @Test
+  void 그림자_조회에서도_ClickHouse에_쓴다() {
+    assertThat(EventStoreStage.SHADOW_READ.writesToClickHouse()).isTrue();
+  }
+
+  @Test
+  void 그림자_조회_단계에서만_그림자_조회를_한다() {
+    assertThat(EventStoreStage.BEFORE_TRANSITION.shadowsReads()).isFalse();
+    assertThat(EventStoreStage.DUAL_WRITE.shadowsReads()).isFalse();
+    assertThat(EventStoreStage.SHADOW_READ.shadowsReads()).isTrue();
+  }
 }

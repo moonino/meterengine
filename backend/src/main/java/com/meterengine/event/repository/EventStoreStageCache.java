@@ -1,5 +1,6 @@
 package com.meterengine.event.repository;
 
+import com.meterengine.event.api.EventStoreTransition;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -7,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 // 묶음마다 표를 읽지 않도록 단계를 잠깐 기억한다. 표의 값을 바꾸면 이 간격 안에 모든 서버가 따라온다.
 @Component
-public class EventStoreStageCache {
+public class EventStoreStageCache implements EventStoreTransition {
 
   static final Duration REFRESH_INTERVAL = Duration.ofSeconds(5);
 
@@ -29,6 +30,11 @@ public class EventStoreStageCache {
       lastReading = reading;
     }
     return reading.stage();
+  }
+
+  @Override
+  public boolean shadowsReads() {
+    return current().shadowsReads();
   }
 
   private record Reading(EventStoreStage stage, Instant readAt) {}

@@ -56,6 +56,20 @@ class EventStoreStageCacheTest {
   }
 
   @Test
+  void 전환_전_단계에서는_ClickHouse에_쓰지_않는다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.BEFORE_TRANSITION);
+
+    assertThat(eventStoreStageCache.writesToClickHouse()).isFalse();
+  }
+
+  @Test
+  void 이중_쓰기_단계에서는_ClickHouse에_쓴다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.DUAL_WRITE);
+
+    assertThat(eventStoreStageCache.writesToClickHouse()).isTrue();
+  }
+
+  @Test
   void 이중_쓰기_단계에서는_그림자_조회를_하지_않는다고_답한다() {
     when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.DUAL_WRITE);
 

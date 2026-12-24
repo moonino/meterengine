@@ -11,6 +11,7 @@ ClickHouse의 이벤트 표에서 속성의 숫자를 꺼내는 방법마다, �
 | `scripts/extraction-cost.sh` | 꺼내는 방법 네 가지로 한 달 사용량을 내어 PostgreSQL의 답과 견주고 시간을 잰다 |
 | `scripts/hard-values.sh` | 까다로운 속성마다 PostgreSQL과 ClickHouse의 두 함수가 읽는 숫자를 나란히 낸다 |
 | `scripts/usage-store-cost.sh` | 넣을 때 꺼내 둔 열이 생긴 뒤, 두 저장소의 운영 조회와 같은 꼴로 한 달 사용량의 답과 시간을 견준다 |
+| `scripts/aggregation-cost.sh` | 합이 아닌 집계(count_distinct, first, last, median, percentile) 하나를 골라 같은 방법으로 견준다 |
 | `hard-values.txt` | 까다로운 속성 14가지 |
 
 ## 재기
@@ -19,6 +20,7 @@ ClickHouse의 이벤트 표에서 속성의 숫자를 꺼내는 방법마다, �
 measurements/number-extraction/scripts/extraction-cost.sh
 measurements/number-extraction/scripts/hard-values.sh
 measurements/number-extraction/scripts/usage-store-cost.sh
+measurements/number-extraction/scripts/aggregation-cost.sh median
 ```
 
 - `extraction-cost.sh`는 ClickHouse에 데이터베이스 `number_extraction_probe`를 만들어 `event`를 복사하고, 끝나면(도중에 멈춰도) 지운다. `event` 표와 PostgreSQL은 읽기만 한다.
@@ -115,3 +117,45 @@ measurements/number-extraction/scripts/usage-store-cost.sh
 
 - 늘어난 18.1MiB는 `property_texts` 16.5MiB, `decimal_properties` 1.3MiB, `oversized_number_properties` 0.04MiB다. `properties`는 25.2MiB로 그대로다.
 - 옮긴 속도는 한 번씩 잰 값이다. 앞의 값은 [`backfill`](../backfill/README.md)에 있다.
+
+## 합이 아닌 집계 다섯 (2026-12-24)
+
+ClickHouse 구현이 count_distinct, first, last, median, percentile을 계산하게 된 뒤 `aggregation-cost.sh`로 쟀다. 이벤트 1,323,014건(이 가운데 `llm_request` 926,114건)이다. 고객과 `model` 조합별로 `input_tokens`를 집계한다. 백분위는 95로 쟀다. 다른 작업이 없을 때 두 차례 돌렸고, 견주려고 합(`usage-store-cost.sh`)도 같은 때에 쟀다.
+
+- `aggregation-cost.sh`도 두 저장소를 읽기만 한다. 두 구현이 집계마다 쓰는 조건과 식을 손으로 옮겨 적은 것이다. 구현을 고치면 이 스크립트도 고쳐야 한다.
+- median과 percentile은 ClickHouse 구현이 조회에서 자리의 아래 값, 위 값, 값의 수만 내고 사이를 메우는 계산은 Java가 한다. 그래서 이 스크립트는 그 셋을 견준다.
+
+![집계마다 두 저장소의 조회 시간](../../docs/transition/2026-12-25/figures/day6-aggregations.png)
+
+| 집계 | 답(500줄) | PostgreSQL(ms, 두 차례) | ClickHouse(ms, 두 차례) | ClickHouse의 메모리 |
+| --- | --- | --- | --- | --- |
+| sum(견줄 기준) | 같다 | 1,174, 1,191 | 287, 286 | 29\~31MiB |
+| count_distinct | 같다 | 1,245, 1,175 | 324, 313 | 33MiB |
+| first | 같다 | 1,186, 1,173 | 332, 332 | 32MiB |
+| last | 같다 | 1,183, 1,174 | 354, 349 | 32\~33MiB |
+| median | 같다 | 1,164, 1,174 | 375, 373 | 102\~103MiB |
+| percentile 95 | 같다 | 1,177, 1,226 | 384, 389 | 102\~103MiB |
+
+PostgreSQL은 세 번, ClickHouse는 일곱 번 잰 값의 중앙값이다.
+
+- 다섯 집계 모두 ClickHouse가 3\~4배 빠르다. 합보다는 30\~100ms 더 든다.
+- median과 percentile은 메모리를 세 배쯤 쓴다. 묶음마다 값을 모두 모아 정렬하기 때문이다. PostgreSQL 구현도 값을 모두 모은다(`array_agg`).
+- first와 last는 발생 시각과 거래 번호를 더 읽는다. 합보다 45\~70ms 더 든다.
+
+이 자료로 가를 수 있는 것과 없는 것
+
+ClickHouse 쪽 식을 일부러 틀리게 바꾼 복사본으로 돌려, 스크립트가 다른 답을 잡는지 봤다.
+
+| 틀리게 바꾼 것 | 스크립트의 답 |
+| --- | --- |
+| first가 마지막 값을 고른다 | 다르다 |
+| 숫자를 글자 순서로 세운다(median, percentile) | 다르다 |
+| 백분위 95를 94로 | 다르다 |
+| 같은 숫자를 다른 값으로 센다(count_distinct) | 다르다 |
+| 발생 시각이 같을 때 거래 번호를 견주는 방법을 바꾼다(first) | 같다(잡지 못함) |
+| 자리의 위 값을 아래 값과 같게 집는다(percentile) | 같다(잡지 못함) |
+| 값의 수에서 1을 빼지 않는다(percentile) | 같다(잡지 못함) |
+
+- 잡지 못한 셋은 클러스터의 자료가 그 차이를 드러내지 않아서다. 같은 고객의 같은 시각 이벤트는 32묶음뿐이고, 같은 값이 많아(값은 2,800가지) 고객 100명 모두 백분위 95 자리의 아래 값과 위 값이 같다.
+- 이 셋은 계약 시험(`MetricUsageStoreContractTest`)이 가른다. 거래 번호의 바이트 순서, 자리의 두 값 사이를 메우는 계산, 결과의 소수 자릿수를 두 구현에 같은 시험으로 확인한다.
+- 그러므로 이 측정이 말하는 것은 "실제 131만 건에서 정렬, 대략의 자리, 값 세기가 같고 시간이 이만큼이다"까지다.

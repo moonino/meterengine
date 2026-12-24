@@ -1,4 +1,5 @@
--- 열은 PostgreSQL의 event 표와 같다. 정렬 키를 그 기본 키와 같게 두어 같은 번호의 행이 병합 때 하나로 합쳐진다.
+-- 열은 PostgreSQL의 event 표와 같다. 정렬 키는 사용량 조회가 거르는 순서(종류, 고객, 발생 시각)다.
+-- 병합은 정렬 키가 모두 같은 행(재전송)만 하나로 합친다. 번호만 같은 행을 막는 것은 넣기 전의 번호 찾기다.
 CREATE TABLE IF NOT EXISTS event
 (
     organization_id      UUID,
@@ -19,8 +20,10 @@ CREATE TABLE IF NOT EXISTS event
     environment_id       Nullable(UUID),
     request_id           Nullable(UUID),
     actor_type           LowCardinality(Nullable(String)),
-    actor_id             Nullable(UUID)
+    actor_id             Nullable(UUID),
+    -- 번호가 정렬 키의 끝이라 번호로 찾으면 표를 다 읽는다. 오탐률이 0.01이면 번호 500개를 한 번에 찾을 때 건너뛰지 못했다.
+    INDEX transaction_id_filter transaction_id TYPE bloom_filter(0.00001) GRANULARITY 1
 )
 ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMM(occurred_at)
-ORDER BY (organization_id, environment_scope_id, transaction_id)
+ORDER BY (organization_id, environment_scope_id, type, customer_id, occurred_at, transaction_id)

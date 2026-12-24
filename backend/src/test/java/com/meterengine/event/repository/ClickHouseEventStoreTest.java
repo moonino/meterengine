@@ -34,6 +34,13 @@ class ClickHouseEventStoreTest extends EventStoreContractTest {
       OffsetDateTime.parse("2026-12-01T09:30:15.123456+09:00");
   private static final Instant ACCEPTED_AT = Instant.parse("2026-12-01T00:30:16.654321Z");
 
+  private static final String SORTING_KEY_OF_EVENT_TABLE =
+      "SELECT sorting_key AS value FROM system.tables"
+          + " WHERE database = currentDatabase() AND name = 'event'";
+  private static final String INDEX_TYPE_ON_TRANSACTION_ID =
+      "SELECT type AS value FROM system.data_skipping_indices"
+          + " WHERE database = currentDatabase() AND table = 'event' AND expr = 'transaction_id'";
+
   private static final int MANY_KEYS = 5000;
   private static final int KEYS_OF_LONGEST_IDS = 600;
   private static final int LONGEST_TRANSACTION_ID_LENGTH = 255;
@@ -96,6 +103,20 @@ class ClickHouseEventStoreTest extends EventStoreContractTest {
     assertThat(counts)
         .containsEntry(
             new EventScope(organizationId, BusinessEnvironmentContext.scopeId(NO_ENVIRONMENT)), 1L);
+  }
+
+  // 사용량 조회는 종류, 고객, 기간으로 거른다. 그 순서로 정렬돼 있어야 읽을 행을 건너뛴다.
+  @Test
+  void 표는_사용량_조회가_거르는_열의_순서로_정렬한다() {
+    assertThat(singleValueOf(SORTING_KEY_OF_EVENT_TABLE))
+        .isEqualTo(
+            "organization_id, environment_scope_id, type, customer_id, occurred_at, transaction_id");
+  }
+
+  // 번호가 정렬 키의 끝이라 넣기 전에 번호로 찾는 조회는 이 인덱스로 건너뛴다.
+  @Test
+  void transaction_id에_블룸_필터_인덱스를_둔다() {
+    assertThat(singleValueOf(INDEX_TYPE_ON_TRANSACTION_ID)).isEqualTo("bloom_filter");
   }
 
   // 금액 계산에 쓰는 숫자의 자릿수가 바뀌지 않게 받은 JSON 글자를 그대로 둔다.
@@ -264,6 +285,13 @@ class ClickHouseEventStoreTest extends EventStoreContractTest {
                 "environment_scope_id", BusinessEnvironmentContext.scopeId(message.environmentId()),
                 "transaction_id", message.transactionId()),
             record -> record.string("value"));
+    assertThat(values).hasSize(1);
+    return values.getFirst();
+  }
+
+  private static String singleValueOf(String query) {
+    List<String> values =
+        clickHouseGateway.query(query, Map.of(), record -> record.string("value"));
     assertThat(values).hasSize(1);
     return values.getFirst();
   }

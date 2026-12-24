@@ -16,6 +16,7 @@ public class EventConsumeMetrics {
   static final String CONSUME_COUNTER_NAME = "meterengine.event.consume";
   static final String STORAGE_DELAY_TIMER_NAME = "meterengine.event.storage.delay";
   static final String THROTTLE_TIMER_NAME = "meterengine.event.consume.throttle";
+  static final String WINDOW_DUPLICATE_COUNTER_NAME = "meterengine.event.duplicate.window";
   static final String RESULT_TAG = "result";
   static final String REASON_TAG = "reason";
   static final String STORED = "stored";
@@ -23,6 +24,8 @@ public class EventConsumeMetrics {
   static final String REJECTED = "rejected";
   static final String DEAD_LETTER = "dead_letter";
   static final String NO_REASON = "none";
+  static final String CAUGHT = "caught";
+  static final String MISSED = "missed";
 
   private static final List<ErrorCode> REJECTION_REASONS =
       List.of(ErrorCode.CUSTOMER_NOT_FOUND, ErrorCode.CUSTOMER_ARCHIVED);
@@ -60,6 +63,8 @@ public class EventConsumeMetrics {
     // 아직 세지 않은 조합도 0으로 내 두어야 첫 증가가 rate에 잡힌다.
     counter(STORED, NO_REASON);
     counter(DUPLICATE, NO_REASON);
+    windowDuplicateCounter(CAUGHT);
+    windowDuplicateCounter(MISSED);
     REJECTION_REASONS.forEach(reason -> counter(REJECTED, reason.getCode()));
     for (EventDeadLetterReason reason : EventDeadLetterReason.values()) {
       counter(DEAD_LETTER, reason.code());
@@ -80,12 +85,27 @@ public class EventConsumeMetrics {
     counter(DUPLICATE, NO_REASON).increment(eventCount);
   }
 
+  public void recordDuplicateCaughtByWindow(int eventCount) {
+    windowDuplicateCounter(CAUGHT).increment(eventCount);
+  }
+
+  public void recordDuplicateMissedByWindow(int eventCount) {
+    windowDuplicateCounter(MISSED).increment(eventCount);
+  }
+
   public void recordRejected(ErrorCode errorCode) {
     counter(REJECTED, errorCode.getCode()).increment();
   }
 
   public void recordDeadLetter(EventDeadLetterReason reason) {
     counter(DEAD_LETTER, reason.code()).increment();
+  }
+
+  private Counter windowDuplicateCounter(String result) {
+    return Counter.builder(WINDOW_DUPLICATE_COUNTER_NAME)
+        .description("중복 건수. result는 중복 확인 창이 가려낸 것(caught)과 창이 놓쳐 저장소가 가려낸 것(missed)이다")
+        .tag(RESULT_TAG, result)
+        .register(meterRegistry);
   }
 
   private Counter counter(String result, String reason) {

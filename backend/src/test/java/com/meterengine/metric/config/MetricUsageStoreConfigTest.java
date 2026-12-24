@@ -13,8 +13,11 @@ import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.repository.BillableMetricRepository;
 import com.meterengine.metric.repository.BillableMetricUsageRepository;
+import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
 import com.meterengine.metric.repository.ShadowedMetricUsageStore;
+import com.meterengine.metric.service.BillableMetricUsageService;
+import com.meterengine.metric.service.UsageByStore;
 import com.meterengine.metric.service.UsageReconciliation;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -42,6 +45,8 @@ class MetricUsageStoreConfigTest {
       mock(BillableMetricUsageRepository.class);
   private final BillableMetricRepository billableMetricRepository =
       mock(BillableMetricRepository.class);
+  private final BillableMetricUsageService billableMetricUsageService =
+      mock(BillableMetricUsageService.class);
 
   @Test
   void 주입되는_사용량_저장소는_그림자_조회를_하는_저장소다() {
@@ -90,11 +95,29 @@ class MetricUsageStoreConfigTest {
             });
   }
 
+  // 견줄 때는 그림자 조회를 거치지 않고 저장소 하나씩에서 낸 사용량이 필요하다.
+  @Test
+  void 저장소마다의_사용량_서비스는_PostgreSQL과_ClickHouse를_하나씩_읽는다() {
+    BillableMetricUsageService readingPostgres = mock(BillableMetricUsageService.class);
+    BillableMetricUsageService readingClickHouse = mock(BillableMetricUsageService.class);
+    when(billableMetricUsageService.reading(billableMetricUsageRepository))
+        .thenReturn(readingPostgres);
+    when(billableMetricUsageService.reading(any(ClickHouseMetricUsageStore.class)))
+        .thenReturn(readingClickHouse);
+
+    contextWith(NOT_SHADOWING_READS)
+        .run(
+            context ->
+                assertThat(context.getBean(UsageByStore.class))
+                    .isEqualTo(new UsageByStore(readingPostgres, readingClickHouse)));
+  }
+
   private ApplicationContextRunner contextWith(EventStoreTransition eventStoreTransition) {
     return new ApplicationContextRunner()
         .withUserConfiguration(MetricUsageStoreConfig.class)
         .withBean(BillableMetricUsageRepository.class, () -> billableMetricUsageRepository)
         .withBean(BillableMetricRepository.class, () -> billableMetricRepository)
+        .withBean(BillableMetricUsageService.class, () -> billableMetricUsageService)
         .withBean(ClickHouseGateway.class, () -> clickHouseGateway)
         .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
         .withBean(EventStoreTransition.class, () -> eventStoreTransition)

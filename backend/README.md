@@ -99,6 +99,7 @@ docker build -t meterengine-backend .
 - `./gradlew bootRun`은 spring-boot-docker-compose가 커넥션을 만들어 주므로 datasource 변수를 주지 않아도 된다.
 - ClickHouse에는 전환 단계가 1 이상일 때만 붙는다. 단계가 0이면 ClickHouse가 없어도 서버가 뜨고 그대로 동작한다. 로컬에서 단계를 올려 보려면 `docker compose --profile clickhouse up -d`로 ClickHouse를 띄운다. 처음 뜰 때 `src/main/resources/clickhouse/event.sql`로 이벤트 표가 만들어진다.
 - ClickHouse에 이벤트를 넣을 때 최상위 속성의 값을 글자로 꺼내 `property_texts`, `decimal_properties`, `oversized_number_properties` 열에 함께 넣는다. ClickHouse의 JSON 함수가 숫자를 실수로 거쳐 자릿수를 바꾸기 때문이다. `event.sql`은 표가 없을 때만 만들므로, 이 열이 없는 표가 이미 있으면 표를 지우고 다시 만든 뒤 이벤트를 다시 옮긴다.
+- ClickHouse의 이벤트 표는 사용량 조회가 거르는 순서(조직, 환경, 종류, 고객, 발생 시각, 번호)로 정렬한다. 넣기 전에 번호로 찾는 조회는 `transaction_id`의 블룸 필터 인덱스로 건너뛴다. 병합이 하나로 줄이는 것은 모든 정렬 키가 같은 행(재전송)뿐이고, 번호만 같은 이벤트는 넣기 전의 번호 찾기가 막는다. 고른 근거는 [`measurements/sort-key`](../measurements/sort-key/README.md)에 있다. 정렬 키가 다른 표가 이미 있으면 위와 같이 다시 만들고 옮긴다.
 - 배포할 때는 `deploy/compose.prod.yml`이 위 변수를 필수로 걸어 주입하고 값은 SSM Parameter Store에서 온다. 등록 절차는 `deploy/README.md`.
 - 홈 인사이트는 매일 05:00(KST)에 모든 조직 것을 계산해 저장소에 올린다. 저장소는 `INSIGHTS_STORE`로 고르며 `file`(기본, `INSIGHTS_DIRECTORY` 아래 파일. 로컬 개발용)과 `s3`(`INSIGHTS_BUCKET` 버킷, 리전은 `INSIGHTS_S3_REGION`)가 있다. 서버는 조회가 온 조직 것만 저장소에서 읽어 메모리에 들고 있다가 다음 계산 시각에 버린다. 저장소에 오늘 값이 없으면 그 자리에서 DB로 계산해 올린다.
 - DB 쿼리 응답은 30초까지만 기다린다(`spring.datasource.hikari.data-source-properties.socketTimeout`). DB가 답 없이 끊겨도 커넥션이 묶이지 않고 풀려 앱이 회복한다.

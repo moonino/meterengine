@@ -10,6 +10,7 @@ ClickHouse의 이벤트 표에서 속성의 숫자를 꺼내는 방법마다, �
 | --- | --- |
 | `scripts/extraction-cost.sh` | 꺼내는 방법 네 가지로 한 달 사용량을 내어 PostgreSQL의 답과 견주고 시간을 잰다 |
 | `scripts/hard-values.sh` | 까다로운 속성마다 PostgreSQL과 ClickHouse의 두 함수가 읽는 숫자를 나란히 낸다 |
+| `scripts/usage-store-cost.sh` | 넣을 때 꺼내 둔 열이 생긴 뒤, 두 저장소의 운영 조회와 같은 꼴로 한 달 사용량의 답과 시간을 견준다 |
 | `hard-values.txt` | 까다로운 속성 14가지 |
 
 ## 재기
@@ -17,6 +18,7 @@ ClickHouse의 이벤트 표에서 속성의 숫자를 꺼내는 방법마다, �
 ```
 measurements/number-extraction/scripts/extraction-cost.sh
 measurements/number-extraction/scripts/hard-values.sh
+measurements/number-extraction/scripts/usage-store-cost.sh
 ```
 
 - `extraction-cost.sh`는 ClickHouse에 데이터베이스 `number_extraction_probe`를 만들어 `event`를 복사하고, 끝나면(도중에 멈춰도) 지운다. `event` 표와 PostgreSQL은 읽기만 한다.
@@ -84,3 +86,32 @@ measurements/number-extraction/scripts/hard-values.sh
 - 넣을 때 꺼내 두는 방법은 흉내만 냈다. Java가 꺼내 넣는 시간과 그렇게 넣은 값의 자릿수는 재지 않았다.
 - 한 가지 조회(합, 속성 값 조합 하나)만 쟀다. 다른 집계와 이벤트가 더 많을 때는 재지 않았다.
 - PostgreSQL의 메모리.
+
+## 넣을 때 꺼내 둔 뒤의 실제 표 (2026-12-24)
+
+위의 결과로 "넣을 때 꺼내 둔 글자"를 골랐다. 넣는 쪽(Java)이 최상위 속성의 값을 `property_texts`, `decimal_properties`, `oversized_number_properties` 열에 넣는다. 클러스터의 표를 새 정의로 다시 만들고 1,309,012건을 다시 옮긴 뒤 `usage-store-cost.sh`로 쟀다. 절차는 [`deploy/kubernetes/README.md`](../../deploy/kubernetes/README.md)의 "표의 정의가 바뀌었을 때"에 있다.
+
+- `usage-store-cost.sh`는 표를 만들지 않고 두 저장소를 읽기만 한다. PostgreSQL에는 `BillableMetricUsageRepository`가, ClickHouse에는 `ClickHouseMetricUsageStore`가 합을 낼 때 보내는 SQL과 같은 꼴을 보낸다. 줄(고객, 조합의 값)마다 합과 합의 소수 자릿수를 견주고, 다르면 1로 끝난다.
+
+![다시 옮긴 뒤 두 저장소의 조회 시간](../../docs/transition/2026-12-25/figures/day6-usage-store.png)
+
+| 저장소 | 답 | 조회 시간(ms, 세 번) | 메모리 |
+| --- | --- | --- | --- |
+| PostgreSQL | 기준(500줄) | 1,116, 1,124, 1,130(세 번씩의 가운데 값) | 재지 않음 |
+| ClickHouse | 같다(값과 소수 자릿수까지) | 276, 288, 296(일곱 번씩의 중앙값) | 17~18MiB |
+
+- 범위(소수 30자리, 정수부 37자리)를 넘는 숫자가 든 이벤트는 0건이다.
+- 위의 사전 측정에서 "꺼내 둔 글자"는 194~199ms였다. 운영 조회는 그보다 0.09초쯤 더 든다. 조합을 묶는 기준 글자와 합의 소수 자릿수를 함께 내기 때문이다.
+- 스크립트가 다른 답을 잡는지 확인했다. ClickHouse 쪽 합에 1을 더한 복사본으로 돌리면 다른 줄을 내고 1로 끝난다. 이 확인에서 다를 때만 지나는 줄의 변수 표기 잘못을 찾아 고쳤다.
+- 옮기기가 아니라 이중 쓰기로 받는 이벤트도 새 열이 채워진다. 새 판에 20초 동안 부하(수집 초당 100건)를 걸어 받은 2,000건이 두 저장소에 모두 들어갔고 2,000건 모두 열이 차 있었다. 그 뒤 다시 견줘도 답이 같았다.
+- 기존의 대조 스크립트(`measurements/dual-write/scripts/compare-stores.sh`)로 2026년 전체를 견주면 건수 1,309,012건, 견준 900줄 가운데 다른 줄이 0이다.
+
+다시 옮기기에서 잰 것
+
+| 잰 것 | 꺼내기 전(2026-12-23) | 꺼내 넣기(2026-12-24) |
+| --- | --- | --- |
+| 옮긴 속도(묶음 1,000건, 쉬지 않음) | 초당 약 13,900건(묶음마다 약 72ms) | 초당 약 13,400건(1,309,012건에 97.8초, 묶음마다 약 75ms) |
+| 표의 크기(압축) | 47.5MiB | 65.6MiB |
+
+- 늘어난 18.1MiB는 `property_texts` 16.5MiB, `decimal_properties` 1.3MiB, `oversized_number_properties` 0.04MiB다. `properties`는 25.2MiB로 그대로다.
+- 옮긴 속도는 한 번씩 잰 값이다. 앞의 값은 [`backfill`](../backfill/README.md)에 있다.

@@ -4,9 +4,11 @@ import com.meterengine.event.api.EventStoreTransition;
 import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.metric.repository.BillableMetricRepository;
 import com.meterengine.metric.repository.BillableMetricUsageRepository;
+import com.meterengine.metric.repository.BoundedShadowReadWorkers;
 import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
 import com.meterengine.metric.repository.ShadowReadRecorder;
+import com.meterengine.metric.repository.ShadowReadWorkers;
 import com.meterengine.metric.repository.ShadowedMetricUsageStore;
 import com.meterengine.metric.service.BillableMetricUsageService;
 import com.meterengine.metric.service.UsageByStore;
@@ -28,12 +30,21 @@ public class MetricUsageStoreConfig {
       ClickHouseGateway clickHouseGateway,
       JsonMapper jsonMapper,
       EventStoreTransition eventStoreTransition,
-      MeterRegistry meterRegistry) {
+      MeterRegistry meterRegistry,
+      ShadowReadWorkers shadowReadWorkers) {
     return new ShadowedMetricUsageStore(
         billableMetricUsageRepository,
         new ClickHouseMetricUsageStore(clickHouseGateway, jsonMapper),
         eventStoreTransition::shadowsReads,
-        new ShadowReadRecorder(meterRegistry));
+        new ShadowReadRecorder(meterRegistry),
+        shadowReadWorkers);
+  }
+
+  // 컨텍스트가 닫힐 때 Spring이 close를 불러 일꾼의 스레드를 거둔다.
+  @Bean
+  BoundedShadowReadWorkers shadowReadWorkers(ShadowReadProperties shadowReadProperties) {
+    return new BoundedShadowReadWorkers(
+        shadowReadProperties.workers(), shadowReadProperties.waitingCapacity());
   }
 
   // 견줄 때는 단계와 무관하게 두 저장소에 각각 묻는다.

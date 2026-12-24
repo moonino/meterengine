@@ -4,11 +4,10 @@ import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventMessageInsertion;
 import com.meterengine.event.dto.EventScope;
 import com.meterengine.event.dto.EventTransactionKey;
+import com.meterengine.global.clickhouse.ClickHouseDateTime64;
 import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.global.clickhouse.ClickHouseRecord;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,8 +20,6 @@ import java.util.stream.Collectors;
 public class ClickHouseEventStore implements EventStore, ReceivedEventCounts {
 
   private static final String EVENT_TABLE = "event";
-  private static final DateTimeFormatter DATE_TIME_64 =
-      DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS").withZone(ZoneOffset.UTC);
   // 세 배열의 같은 자리가 이벤트 하나를 가리킨다. 병합 전에는 같은 행이 둘 보일 수 있어 DISTINCT로 줄인다.
   private static final String FIND_EXISTING_TRANSACTION_KEYS =
       """
@@ -99,8 +96,8 @@ public class ClickHouseEventStore implements EventStore, ReceivedEventCounts {
         .query(
             COUNT_BY_SCOPE,
             Map.of(
-                "received_from", dateTime64(receivedFrom),
-                "received_before", dateTime64(receivedBefore)),
+                "received_from", ClickHouseDateTime64.textOf(receivedFrom),
+                "received_before", ClickHouseDateTime64.textOf(receivedBefore)),
             record -> Map.entry(scope(record), record.integer("events")))
         .stream()
         .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
@@ -136,16 +133,12 @@ public class ClickHouseEventStore implements EventStore, ReceivedEventCounts {
     row.put("property_texts", topLevelProperties.textByName());
     row.put("decimal_properties", topLevelProperties.decimalNames());
     row.put("oversized_number_properties", topLevelProperties.oversizedNumberNames());
-    row.put("occurred_at", dateTime64(message.occurredAt().toInstant()));
-    row.put("received_at", dateTime64(message.acceptedAt()));
+    row.put("occurred_at", ClickHouseDateTime64.textOf(message.occurredAt().toInstant()));
+    row.put("received_at", ClickHouseDateTime64.textOf(message.acceptedAt()));
     row.put("environment_id", message.environmentId());
     row.put("request_id", message.requestId());
     row.put("actor_type", message.actorType());
     row.put("actor_id", message.actorId());
     return row;
-  }
-
-  private static String dateTime64(Instant instant) {
-    return DATE_TIME_64.format(instant);
   }
 }

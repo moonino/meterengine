@@ -10,6 +10,8 @@ import com.meterengine.metric.dto.DimensionUsage;
 import com.meterengine.metric.entity.BillableMetric;
 import com.meterengine.metric.entity.MetricAggregation;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -50,6 +52,29 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
       new QuantityColumn("first_text", "argMin(target_text, (occurred_at, transaction_id))");
   private static final QuantityColumn LAST_TEXT =
       new QuantityColumn("last_text", "argMax(target_text, (occurred_at, transaction_id))");
+
+  // 숫자를 크기순으로 세운 줄에서 백분위 자리의 바로 아래와 위에 있는 값이다. 자리는 0부터 세고 ClickHouse의 배열은 1부터 센다.
+  // 줄에는 숫자만 선다. 자리 = (숫자의 수 - 1) x 백분위 x 0.01을 분수(percentile_numerator / percentile_denominator)로
+  // 받아 정수로만 계산한다.
+  private static final String VALUES_IN_ORDER =
+      "arraySort(text -> toDecimal256(text, 30), groupArrayIf(target_text, isNotNull(decimal_value)))";
+  private static final String SCALED_POSITION =
+      "(toUInt256(count()) - 1) * {percentile_numerator:UInt256}";
+  private static final String POSITION_FLOOR =
+      "intDiv(%s, {percentile_denominator:UInt256})".formatted(SCALED_POSITION);
+  private static final QuantityColumn LOWER_TEXT =
+      new QuantityColumn(
+          "lower_text",
+          "arrayElement(%s, toUInt64(%s) + 1)".formatted(VALUES_IN_ORDER, POSITION_FLOOR));
+  private static final QuantityColumn UPPER_TEXT =
+      new QuantityColumn(
+          "upper_text",
+          "arrayElement(%s, toUInt64(%s) + 1 + (%s %% {percentile_denominator:UInt256} != 0))"
+              .formatted(VALUES_IN_ORDER, POSITION_FLOOR, SCALED_POSITION));
+  private static final BigDecimal MEDIAN_PERCENTILE = new BigDecimal("50");
+  private static final BigDecimal PERCENT = new BigDecimal("0.01");
+  // 자리를 UInt256(77자리)로 계산한다. 숫자의 수가 20자리까지 갈 수 있어 자리의 소수부는 50자리(백분위로는 소수 48자리)까지만 받는다.
+  private static final int MAX_POSITION_FRACTION_DIGITS = 50;
 
   private static final Map<String, UsageAggregation> AGGREGATION_BY_NAME =
       Map.of(
@@ -176,6 +201,7 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
     if (customerIds != null) {
       parameters.put("customer_ids", List.copyOf(customerIds));
     }
+    parameters.putAll(aggregation.parameterByName());
     String query =
         AGGREGATE.formatted(
             aggregation.selectedQuantityColumns(),
@@ -202,12 +228,46 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
   }
 
   private static UsageAggregation aggregationOf(BillableMetric metric) {
-    UsageAggregation aggregation = AGGREGATION_BY_NAME.get(metric.getAggregation());
+    return switch (metric.getAggregation()) {
+      case "median" -> percentileAggregation(MEDIAN_PERCENTILE);
+      case "percentile" -> percentileAggregation(metric.getPercentile());
+      default -> namedAggregation(metric.getAggregation());
+    };
+  }
+
+  private static UsageAggregation namedAggregation(String name) {
+    UsageAggregation aggregation = AGGREGATION_BY_NAME.get(name);
     if (aggregation == null) {
-      throw new UncomputableUsageException(
-          "ClickHouse에서 아직 계산하지 않는 집계다: " + metric.getAggregation());
+      throw new UncomputableUsageException("ClickHouse에서 계산하지 않는 집계다: " + name);
     }
     return aggregation;
+  }
+
+  // PostgreSQL 구현과 같은 식이다: 자리의 아래 값 + (위 값 - 아래 값) x 자리의 소수부. 자릿수도 그 식을 따른다.
+  private static UsageAggregation percentileAggregation(BigDecimal percentile) {
+    // 지수로 적은 백분위(1E+2)는 소수 자릿수가 음수다. PostgreSQL은 100으로 읽는다.
+    BigDecimal positionPerNumber =
+        percentile.setScale(Math.max(percentile.scale(), 0)).multiply(PERCENT);
+    if (positionPerNumber.scale() > MAX_POSITION_FRACTION_DIGITS) {
+      throw new UncomputableUsageException(
+          "ClickHouse에서 계산하기에는 백분위의 소수 자릿수가 너무 길다: " + percentile.toPlainString());
+    }
+    return new UsageAggregation(
+        NUMBERS_ONLY,
+        List.of(EVENT_COUNT, LOWER_TEXT, UPPER_TEXT),
+        group -> {
+          BigDecimal position =
+              group.decimal(EVENT_COUNT).subtract(BigDecimal.ONE).multiply(positionPerNumber);
+          BigDecimal fraction = position.subtract(position.setScale(0, RoundingMode.FLOOR));
+          BigDecimal lower = group.decimal(LOWER_TEXT);
+          return Quantity.whole(
+              lower.add(group.decimal(UPPER_TEXT).subtract(lower).multiply(fraction)));
+        },
+        Map.of(
+            "percentile_numerator",
+            positionPerNumber.unscaledValue().toString(),
+            "percentile_denominator",
+            BigInteger.TEN.pow(positionPerNumber.scale()).toString()));
   }
 
   private static BigDecimal decimalSumOf(UsageGroup group) {
@@ -239,11 +299,19 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
         quantity.denominator());
   }
 
-  // 집계마다 다른 것 셋이다: 집계에 넣을 이벤트, 조회에 더할 열, 그 열에서 수량을 읽는 방법.
+  // 집계마다 다른 것이다: 집계에 넣을 이벤트, 조회에 더할 열, 그 열에서 수량을 읽는 방법, 그 열이 쓰는 매개변수.
   private record UsageAggregation(
       String eligibleEvents,
       List<QuantityColumn> quantityColumns,
-      Function<UsageGroup, Quantity> quantityReader) {
+      Function<UsageGroup, Quantity> quantityReader,
+      Map<String, Object> parameterByName) {
+
+    UsageAggregation(
+        String eligibleEvents,
+        List<QuantityColumn> quantityColumns,
+        Function<UsageGroup, Quantity> quantityReader) {
+      this(eligibleEvents, quantityColumns, quantityReader, Map.of());
+    }
 
     String selectedQuantityColumns() {
       return quantityColumns.stream()

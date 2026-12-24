@@ -33,6 +33,11 @@ public class EventStoreStageCache implements EventStoreTransition {
   }
 
   @Override
+  public boolean writesToClickHouse() {
+    return current().writesToClickHouse();
+  }
+
+  @Override
   public boolean shadowsReads() {
     return current().shadowsReads();
   }

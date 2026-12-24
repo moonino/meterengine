@@ -9,6 +9,7 @@ import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventIngestRecord;
 import com.meterengine.event.dto.EventMessageInsertion;
 import com.meterengine.event.dto.EventTransactionKey;
+import com.meterengine.event.repository.DuplicateWindow;
 import com.meterengine.event.repository.EventRejectionRepository;
 import com.meterengine.event.repository.EventStore;
 import com.meterengine.global.error.ErrorCode;
@@ -47,6 +48,7 @@ public class EventConsumeService {
           .thenComparing(EventTransactionKey::transactionId);
 
   private final EventStore eventStore;
+  private final DuplicateWindow duplicateWindow;
   private final EventRejectionRepository eventRejectionRepository;
   private final CustomerDirectory customerDirectory;
   private final EventDeadLetterPublisher eventDeadLetterPublisher;
@@ -57,6 +59,7 @@ public class EventConsumeService {
 
   EventConsumeService(
       EventStore eventStore,
+      DuplicateWindow duplicateWindow,
       EventRejectionRepository eventRejectionRepository,
       CustomerDirectory customerDirectory,
       EventDeadLetterPublisher eventDeadLetterPublisher,
@@ -65,6 +68,7 @@ public class EventConsumeService {
       PlatformTransactionManager platformTransactionManager,
       Clock clock) {
     this.eventStore = eventStore;
+    this.duplicateWindow = duplicateWindow;
     this.eventRejectionRepository = eventRejectionRepository;
     this.customerDirectory = customerDirectory;
     this.eventDeadLetterPublisher = eventDeadLetterPublisher;
@@ -96,6 +100,8 @@ public class EventConsumeService {
     Instant storedAt = clock.instant();
     // DLQ 발행이 던져 묶음을 다시 읽으면 방금 저장한 건이 중복으로 보인다. 커밋한 결과는 발행 전에 센다.
     recordCommitted(stored.tally(), storedAt);
+    // 커밋 전에 기억하면 커밋이 실패했을 때 저장하지 않은 번호가 창에 남아, 다시 읽은 이벤트를 중복으로 버린다.
+    duplicateWindow.remember(stored.tally().storedTransactionKeys);
     deadLetters.addAll(stored.unstorable());
     deadLetters.forEach(
         deadLetter -> eventDeadLetterPublisher.publish(deadLetter.record(), deadLetter.reason()));
@@ -134,10 +140,17 @@ public class EventConsumeService {
   // 묶음에는 여러 도입사의 메시지가 섞여 있다. 도입사마다 따로 물으면 쿼리가 도입사 수만큼 늘어 묶음 전체를 한 번에 묻는다.
   // 판정 순서는 요청 안에서 저장하는 배치(EventBatchService)와 같다: 없는 고객, 중복, 보관한 고객.
   private Tally storeMessages(List<EventIngestMessage> messages) {
+    List<EventTransactionKey> transactionKeys =
+        messages.stream().map(EventTransactionKey::of).distinct().toList();
+    Set<EventTransactionKey> remembered =
+        new HashSet<>(duplicateWindow.findRemembered(transactionKeys));
+    // 창이 기억한 번호는 저장소가 이미 받은 것이라 다시 묻지 않는다.
     Set<EventTransactionKey> existing =
         new HashSet<>(
             eventStore.findExistingTransactionKeys(
-                messages.stream().map(EventTransactionKey::of).distinct().toList()));
+                transactionKeys.stream()
+                    .filter(transactionKey -> !remembered.contains(transactionKey))
+                    .toList()));
     Map<CustomerKey, Boolean> customers =
         customerDirectory.active(
             messages.stream().map(EventConsumeService::customerKey).distinct().toList());
@@ -149,8 +162,10 @@ public class EventConsumeService {
       CustomerKey customerKey = customerKey(message);
       if (!customers.containsKey(customerKey)) {
         reject(message, ErrorCode.CUSTOMER_NOT_FOUND, tally);
+      } else if (remembered.contains(transactionKey)) {
+        tally.duplicateCaughtByWindow++;
       } else if (existing.contains(transactionKey) || accepted.contains(transactionKey)) {
-        tally.duplicate++;
+        tally.duplicateMissedByWindow++;
       } else if (!customers.get(customerKey)) {
         reject(message, ErrorCode.CUSTOMER_ARCHIVED, tally);
       } else {
@@ -168,8 +183,9 @@ public class EventConsumeService {
     for (EventMessageInsertion insertion : insertions) {
       if (inserted.contains(EventTransactionKey.of(insertion.message()))) {
         tally.storedAcceptedAts.add(insertion.message().acceptedAt());
+        tally.storedTransactionKeys.add(EventTransactionKey.of(insertion.message()));
       } else {
-        tally.duplicate++;
+        tally.duplicateMissedByWindow++;
       }
     }
     return tally;
@@ -219,7 +235,10 @@ public class EventConsumeService {
   private void recordCommitted(Tally tally, Instant storedAt) {
     tally.storedAcceptedAts.forEach(
         acceptedAt -> eventConsumeMetrics.recordStored(Duration.between(acceptedAt, storedAt)));
-    eventConsumeMetrics.recordDuplicate(tally.duplicate);
+    eventConsumeMetrics.recordDuplicate(
+        tally.duplicateCaughtByWindow + tally.duplicateMissedByWindow);
+    eventConsumeMetrics.recordDuplicateCaughtByWindow(tally.duplicateCaughtByWindow);
+    eventConsumeMetrics.recordDuplicateMissedByWindow(tally.duplicateMissedByWindow);
     tally.rejectedCountByErrorCode.forEach(
         (errorCode, count) -> {
           for (int rejection = 0; rejection < count; rejection++) {
@@ -238,12 +257,17 @@ public class EventConsumeService {
   private static final class Tally {
     // 저장한 이벤트마다 수집 서버가 받은 시각. 개수가 저장 건수다.
     private final List<Instant> storedAcceptedAts = new ArrayList<>();
-    private int duplicate;
+    private final List<EventTransactionKey> storedTransactionKeys = new ArrayList<>();
+    private int duplicateCaughtByWindow;
+    // 저장소가 이미 있다고 했거나 같은 묶음에 두 번 든 번호다.
+    private int duplicateMissedByWindow;
     private final Map<ErrorCode, Integer> rejectedCountByErrorCode = new EnumMap<>(ErrorCode.class);
 
     private void add(Tally other) {
       storedAcceptedAts.addAll(other.storedAcceptedAts);
-      duplicate += other.duplicate;
+      storedTransactionKeys.addAll(other.storedTransactionKeys);
+      duplicateCaughtByWindow += other.duplicateCaughtByWindow;
+      duplicateMissedByWindow += other.duplicateMissedByWindow;
       other.rejectedCountByErrorCode.forEach(
           (errorCode, count) -> rejectedCountByErrorCode.merge(errorCode, count, Integer::sum));
     }

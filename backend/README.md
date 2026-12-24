@@ -93,6 +93,8 @@ docker build -t meterengine-backend .
 | `CLICKHOUSE_URL` | ClickHouse의 HTTP 주소 | `http://localhost:8123` |
 | `CLICKHOUSE_USERNAME`, `CLICKHOUSE_PASSWORD` | ClickHouse 계정 | 루트 `docker-compose.yml`의 clickhouse와 같은 값 |
 | `CLICKHOUSE_DATABASE` | 이벤트 표가 있는 ClickHouse 데이터베이스 | `default` |
+| `EVENT_DUPLICATE_WINDOW_SIZE` | 중복 확인 창이 번호를 기억하는 시간(예: `1h`). 비우면 창을 두지 않는다 | 비어 있음 |
+| `REDIS_URL` | 중복 확인 창이 쓰는 Redis의 주소. 창을 둘 때만 붙는다 | `redis://localhost:6379` |
 
 - `./gradlew bootRun`은 spring-boot-docker-compose가 커넥션을 만들어 주므로 datasource 변수를 주지 않아도 된다.
 - ClickHouse에는 전환 단계가 1 이상일 때만 붙는다. 단계가 0이면 ClickHouse가 없어도 서버가 뜨고 그대로 동작한다. 로컬에서 단계를 올려 보려면 `docker compose --profile clickhouse up -d`로 ClickHouse를 띄운다. 처음 뜰 때 `src/main/resources/clickhouse/event.sql`로 이벤트 표가 만들어진다.
@@ -392,8 +394,12 @@ unset SESSION
   - 읽는 곳을 옮기려면 `different`, `failed`, `uncomputable`이 늘지 않는 구간이 있어야 한다.
   - 단계 2를 아는 서버가 모두 올라간 뒤에 값을 2로 바꾼다. 모르는 단계를 읽은 서버는 던진다.
 - 이중 쓰기 단계부터는 두 저장소의 이벤트 수를 매일 04:30 KST에 견준다(`EventCountReconciliationScheduler`, 주기는 `meterengine.event.count-reconciliation-cron`). 받은 시각이 실행 5분 전까지인 이벤트를 도입사의 환경마다 세고, 다른 곳 없이 끝난 회차가 견준 끝에서 이어 간다(그런 회차가 없으면 처음부터). 수가 다른 곳은 경고 로그에 남고 실행 기록(`scheduled_job_run`, 작업 이름 `event_count_reconciliation`)의 실패 건수로 센다. 운영 현황과 경보에는 올리지 않는다.
-- 중복 확인 창(`DuplicateWindow`)은 저장한 이벤트의 번호를 정한 시간만큼 Redis에 기억해 다시 온 번호를 저장 전에 가려내는 것이다. Redis 구현(`RedisDuplicateWindow`)은 번호 하나를 키 `dup:<도입사>:<환경>:<transaction_id>` 하나로 두고 만료 시간을 창의 크기로 건다. 지금은 코드만 있고 컨슈머에 붙이지 않았다. 서버는 Redis 없이 뜬다.
-  - Redis는 `RedisGateway`로만 부른다. 답이 3초 안에 오지 않으면 실패로 던진다.
+- 중복 확인 창(`DuplicateWindow`)은 저장한 이벤트의 번호를 정한 시간만큼 Redis에 기억해 다시 온 번호를 저장 전에 가려내는 것이다. `EVENT_DUPLICATE_WINDOW_SIZE`(예: `1h`)를 주면 켜진다. 비워 두면(기본값) 창을 두지 않고 Redis에 붙지 않는다.
+  - 컨슈머는 묶음의 번호를 먼저 창에 묻는다. 창이 기억한 번호는 저장소에 묻지 않고 중복으로 센다. 나머지는 지금처럼 저장소가 가린다.
+  - 저장한 번호는 커밋한 뒤에 창에 기억한다. 커밋 전에 기억하면 커밋이 실패했을 때 저장하지 않은 번호가 창에 남아, 다시 읽은 이벤트를 중복으로 버린다.
+  - 창이 답하지 않으면 컨슈머는 저장하지 않고 던져 같은 묶음을 다시 읽는다. Redis가 멈춘 동안 이벤트는 Kafka에 남는다.
+  - 창이 가려낸 중복과 놓친 중복은 `meterengine.event.duplicate.window`(`result`는 `caught`, `missed`)로 센다. 놓친 것은 저장소가 이미 있다고 했거나 같은 묶음에 두 번 든 번호다. 창을 두지 않으면 중복이 모두 `missed`로 세어진다. 합계는 지금처럼 `meterengine.event.consume`의 `result=duplicate`다.
+  - Redis 구현(`RedisDuplicateWindow`)은 번호 하나를 키 `dup:<도입사>:<환경>:<transaction_id>` 하나로 두고 만료 시간을 창의 크기로 건다. Redis는 `RedisGateway`로만 부르고 주소는 `REDIS_URL`이다. 답이 3초 안에 오지 않으면 실패로 던진다.
 
 ### 웹훅
 

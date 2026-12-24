@@ -30,6 +30,7 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
   private static final String COUNT = "count";
   private static final String EVERY_EVENT = "1";
   private static final String NUMBERS_ONLY = "isNotNull(decimal_value) OR is_oversized";
+  private static final String DISTINCT_COUNTABLE = "isNotNull(distinct_key) OR is_oversized";
 
   private static final QuantityColumn EVENT_COUNT = new QuantityColumn("events", "count()");
   private static final QuantityColumn DECIMAL_SUM =
@@ -42,6 +43,13 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
       new QuantityColumn("smallest_text", "argMin(target_text, decimal_value)");
   private static final QuantityColumn LARGEST_TEXT =
       new QuantityColumn("largest_text", "argMax(target_text, decimal_value)");
+  private static final QuantityColumn DISTINCT_VALUE_COUNT =
+      new QuantityColumn("distinct_values", "uniqExact(distinct_key)");
+  // 발생 시각이 같으면 거래 번호로 가른다. ClickHouse는 글자를 바이트 순서로 견줘 PostgreSQL의 COLLATE "C"와 같다.
+  private static final QuantityColumn FIRST_TEXT =
+      new QuantityColumn("first_text", "argMin(target_text, (occurred_at, transaction_id))");
+  private static final QuantityColumn LAST_TEXT =
+      new QuantityColumn("last_text", "argMax(target_text, (occurred_at, transaction_id))");
 
   private static final Map<String, UsageAggregation> AGGREGATION_BY_NAME =
       Map.of(
@@ -69,7 +77,20 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
           new UsageAggregation(
               NUMBERS_ONLY,
               List.of(DECIMAL_SUM, SUM_FRACTION_DIGITS, EVENT_COUNT),
-              group -> Quantity.fraction(decimalSumOf(group), group.decimal(EVENT_COUNT))));
+              group -> Quantity.fraction(decimalSumOf(group), group.decimal(EVENT_COUNT))),
+          "count_distinct",
+          new UsageAggregation(
+              DISTINCT_COUNTABLE,
+              List.of(DISTINCT_VALUE_COUNT),
+              group -> Quantity.whole(group.decimal(DISTINCT_VALUE_COUNT))),
+          "first",
+          new UsageAggregation(
+              NUMBERS_ONLY,
+              List.of(FIRST_TEXT),
+              group -> Quantity.whole(group.decimal(FIRST_TEXT))),
+          "last",
+          new UsageAggregation(
+              NUMBERS_ONLY, List.of(LAST_TEXT), group -> Quantity.whole(group.decimal(LAST_TEXT))));
   private static final TypeReference<Map<String, Object>> DIMENSION_VALUES_TYPE =
       new TypeReference<>() {};
 
@@ -80,6 +101,7 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
   // 30은 event.sql의 decimal_properties가 약속하는 소수 자릿수다. 그 열에 이름이 있는 값만 십진수로 바꾼다.
   // 조합은 dimension_keys로 묶는다. 숫자는 십진수로 바꾼 글자를 써서 1과 1.0이 같은 조합이 된다.
   // 수량을 내는 열은 집계마다 다르다(UsageAggregation). 쓰지 않는 계산을 조회에 넣지 않는다.
+  // distinct_key는 같은 값인지 견주는 글자다. 숫자와 글자와 참거짓만 세고, 숫자는 1과 1.0이 같은 값이다.
   private static final String AGGREGATE =
       """
       SELECT
@@ -93,12 +115,17 @@ public class ClickHouseMetricUsageStore implements MetricUsageStore {
       FROM (
         SELECT
           customer_id,
+          occurred_at,
+          transaction_id,
           property_texts[{target_property:String}] AS target_text,
           has(oversized_number_properties, {target_property:String}) AS is_oversized,
           if(has(decimal_properties, {target_property:String}),
              toDecimal256OrNull(target_text, 30), NULL) AS decimal_value,
           if(position(target_text, '.') = 0, 0,
              length(target_text) - position(target_text, '.')) AS fraction_digits,
+          multiIf(isNotNull(decimal_value), toString(decimal_value),
+                  startsWith(target_text, '"') OR target_text IN ('true', 'false'), target_text,
+                  NULL) AS distinct_key,
           arrayMap(
             name -> if(property_texts[name] = '', 'null', property_texts[name]),
             {dimension_properties:Array(String)}) AS dimension_texts,

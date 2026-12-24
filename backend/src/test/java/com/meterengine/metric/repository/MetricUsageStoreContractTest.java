@@ -141,6 +141,96 @@ abstract class MetricUsageStoreContractTest {
   }
 
   @Test
+  void count_distinct는_서로_다른_값의_수를_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": \"seoul\"}");
+    store(customer, "tx-2", "{\"tokens\": \"seoul\"}");
+    store(customer, "tx-3", "{\"tokens\": \"busan\"}");
+
+    assertThat(totalOf(customer, "count_distinct").rawQuantity()).isEqualTo(new BigDecimal("2"));
+  }
+
+  @Test
+  void count_distinct는_적힌_모양이_달라도_같은_숫자는_한_번만_센다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-1", "{\"tokens\": 1}");
+    store(customer, "tx-2", "{\"tokens\": 1.0}");
+    store(customer, "tx-3", "{\"tokens\": 1.00}");
+
+    assertThat(totalOf(customer, "count_distinct").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  @Test
+  void count_distinct는_종류가_다르면_다른_값으로_센다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-number", "{\"tokens\": 1}");
+    store(customer, "tx-number-text", "{\"tokens\": \"1\"}");
+    store(customer, "tx-boolean", "{\"tokens\": true}");
+    store(customer, "tx-boolean-text", "{\"tokens\": \"true\"}");
+
+    assertThat(totalOf(customer, "count_distinct").rawQuantity()).isEqualByComparingTo("4");
+  }
+
+  @Test
+  void count_distinct는_숫자와_글자와_참거짓이_아닌_값을_세지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-number", "{\"tokens\": 5}");
+    store(customer, "tx-null", "{\"tokens\": null}");
+    store(customer, "tx-object", "{\"tokens\": {\"a\": 1}}");
+    store(customer, "tx-array", "{\"tokens\": [1]}");
+    store(customer, "tx-missing", "{\"other\": 5}");
+
+    assertThat(totalOf(customer, "count_distinct").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  // 거래 번호의 순서를 발생 순서와 반대로 둔다. 발생 시각을 먼저 봐야 통과한다.
+  @Test
+  void first는_가장_먼저_발생한_이벤트의_숫자를_자릿수_그대로_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    storeOccurredAt(customer, "tx-1-later", "{\"tokens\": 2.5}", IN_MONTH.plusSeconds(1));
+    storeOccurredAt(customer, "tx-2-earlier", "{\"tokens\": 1.50}", IN_MONTH);
+
+    assertThat(totalOf(customer, "first").rawQuantity()).isEqualTo(new BigDecimal("1.50"));
+  }
+
+  // 거래 번호는 바이트 순서로 견준다. 대문자 B가 소문자 a보다 앞이다.
+  @Test
+  void first는_발생_시각이_같으면_거래_번호가_앞선_이벤트를_고른다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "a", "{\"tokens\": 1}");
+    store(customer, "B", "{\"tokens\": 2}");
+
+    assertThat(totalOf(customer, "first").rawQuantity()).isEqualByComparingTo("2");
+  }
+
+  @Test
+  void first는_숫자가_아닌_값을_건너뛴다() {
+    CustomerKey customer = customerOfNewOrganization();
+    storeOccurredAt(customer, "tx-text", "{\"tokens\": \"7\"}", IN_MONTH);
+    storeOccurredAt(customer, "tx-number", "{\"tokens\": 3}", IN_MONTH.plusSeconds(1));
+
+    assertThat(totalOf(customer, "first").rawQuantity()).isEqualByComparingTo("3");
+  }
+
+  @Test
+  void last는_가장_늦게_발생한_이벤트의_숫자를_자릿수_그대로_낸다() {
+    CustomerKey customer = customerOfNewOrganization();
+    storeOccurredAt(customer, "tx-1-later", "{\"tokens\": 2.50}", IN_MONTH.plusSeconds(1));
+    storeOccurredAt(customer, "tx-2-earlier", "{\"tokens\": 1.5}", IN_MONTH);
+
+    assertThat(totalOf(customer, "last").rawQuantity()).isEqualTo(new BigDecimal("2.50"));
+  }
+
+  @Test
+  void last는_발생_시각이_같으면_거래_번호가_뒤선_이벤트를_고른다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "a", "{\"tokens\": 1}");
+    store(customer, "B", "{\"tokens\": 2}");
+
+    assertThat(totalOf(customer, "last").rawQuantity()).isEqualByComparingTo("1");
+  }
+
+  @Test
   void 숫자인_값이_하나도_없는_고객은_sum의_결과에_없다() {
     CustomerKey customer = customerOfNewOrganization();
     store(customer, "tx-text", "{\"tokens\": \"7\"}");
@@ -371,9 +461,14 @@ abstract class MetricUsageStoreContractTest {
   }
 
   protected void store(CustomerKey customer, String transactionId, String properties) {
+    storeOccurredAt(customer, transactionId, properties, IN_MONTH);
+  }
+
+  private void storeOccurredAt(
+      CustomerKey customer, String transactionId, String properties, OffsetDateTime occurredAt) {
     store(
         insertion(
-            customer, transactionId, EVENT_TYPE, properties, IN_MONTH, ACCEPTED_BEFORE_CUTOFF));
+            customer, transactionId, EVENT_TYPE, properties, occurredAt, ACCEPTED_BEFORE_CUTOFF));
   }
 
   private void store(EventMessageInsertion insertion) {

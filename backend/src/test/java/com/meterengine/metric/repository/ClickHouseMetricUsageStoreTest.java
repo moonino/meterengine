@@ -146,6 +146,17 @@ class ClickHouseMetricUsageStoreTest extends MetricUsageStoreContractTest {
     assertThat(totalOf(customer, "count").rawQuantity()).isEqualByComparingTo("2");
   }
 
+  // 범위를 넘는 숫자는 같은 값인지 견줄 수 없다. 빼고 세면 틀린 수가 조용히 나간다.
+  @Test
+  void count_distinct는_범위를_넘는_숫자가_있으면_계산하지_않는다() {
+    CustomerKey customer = customerOfNewOrganization();
+    store(customer, "tx-fits", "{\"tokens\": 1}");
+    store(customer, "tx-oversized", "{\"tokens\": %s}".formatted(BEYOND_DECIMAL_RANGE));
+
+    assertThatThrownBy(() -> totalOf(customer, "count_distinct"))
+        .isInstanceOf(UncomputableUsageException.class);
+  }
+
   @Test
   void 아직_옮기지_않은_집계는_계산하지_않는다() {
     CustomerKey customer = customerOfNewOrganization();

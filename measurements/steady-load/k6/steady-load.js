@@ -3,7 +3,7 @@ import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 import { config, intEnv, runIdEnv } from '../../test-storage/load-generator/k6/lib/config.js';
 import { loadCustomerIds } from '../../test-storage/load-generator/k6/lib/customers.js';
-import { buildEvent, transactionId } from '../../test-storage/load-generator/k6/lib/events.js';
+import { buildEvent, isResend, transactionId } from '../../test-storage/load-generator/k6/lib/events.js';
 
 // 팀 스크립트의 기본 주소는 팀 측정 환경이다. 부하가 그리로 가지 않게 주소를 꼭 받는다.
 if (!__ENV.BASE_URL) {
@@ -14,6 +14,10 @@ const RUN_ID = runIdEnv('RUN_ID');
 const DURATION_SECONDS = intEnv('DURATION_SECONDS');
 const INGESTS_PER_SECOND = intEnv('INGESTS_PER_SECOND');
 const READS_PER_SECOND = intEnv('READS_PER_SECOND');
+// 수집 요청 몇 건마다 한 건을 앞서 보낸 이벤트로 다시 보낼지다. 0이면 다시 보내지 않는다.
+const RESEND_PERIOD = countEnv('RESEND_PERIOD');
+// 처음 보낸 뒤 몇 초 지난 이벤트를 다시 보낼지다. 0이면 바로 앞의 것을 다시 보낸다.
+const RESEND_DELAY_SECONDS = countEnv('RESEND_DELAY_SECONDS');
 const STEP = 'steady';
 // 서버가 멈춘 동안의 요청이 오래 매달리지 않고 실패로 세어지게 짧게 둔다.
 const TIMEOUT_SECONDS = 5;
@@ -21,6 +25,17 @@ const ACCEPTED = 202;
 const OK = 200;
 const KINDS = ['ingest', 'read'];
 
+const MILLISECONDS_PER_SECOND = 1000;
+
+function countEnv(name) {
+  const value = Number(__ENV[name] || 0);
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`${name} 값이 잘못됐다: ${__ENV[name]}`);
+  }
+  return value;
+}
+
+const resent = new Counter('ingest_resent');
 const sent = Object.fromEntries(KINDS.map((kind) => [kind, new Counter(`${kind}_sent`)]));
 const failed = Object.fromEntries(KINDS.map((kind) => [kind, new Counter(`${kind}_failed`)]));
 // 실패가 난 시각(시작 뒤 몇 초)의 최소와 최대가 끊긴 구간의 처음과 끝이다.
@@ -59,9 +74,30 @@ function record(kind, res, expectedStatus, data) {
   }
 }
 
+// 다시 보낼 차례면 앞서 보낸 순번을, 아니면 제 순번을 준다.
+function sequenceToSend(sequence) {
+  if (RESEND_PERIOD === 0 || !isResend(sequence, RESEND_PERIOD)) {
+    return sequence;
+  }
+  const earlier = sequence - Math.max(1, RESEND_DELAY_SECONDS * INGESTS_PER_SECOND);
+  // 그 순번도 다시 보낼 차례였다면 제 번호로 보낸 적이 없다. 하나 앞의 것을 고른다.
+  const original = isResend(earlier, RESEND_PERIOD) ? earlier - 1 : earlier;
+  // 아직 그만큼 보내지 않은 처음에는 제 순번을 보낸다.
+  return original < 0 ? sequence : original;
+}
+
+// 다시 보낸 요청이 처음 것과 글자까지 같도록 발생 시각을 보낸 때가 아니라 순번으로 정한다.
+function occurredAt(sequence, data) {
+  return new Date(data.startedAtMs + (sequence * MILLISECONDS_PER_SECOND) / INGESTS_PER_SECOND).toISOString();
+}
+
 export function ingest(data) {
-  const sequence = exec.scenario.iterationInTest;
-  const event = buildEvent(data.customerIds, transactionId(RUN_ID, STEP, sequence), sequence);
+  const iteration = exec.scenario.iterationInTest;
+  const sequence = sequenceToSend(iteration);
+  if (sequence !== iteration) {
+    resent.add(1);
+  }
+  const event = { ...buildEvent(data.customerIds, transactionId(RUN_ID, STEP, sequence), sequence), timestamp: occurredAt(sequence, data) };
   const res = http.post(`${config.baseUrl}/v1/events`, JSON.stringify(event), {
     headers: config.headers,
     tags: { name: 'ingest' },
@@ -100,15 +136,18 @@ function lineOf(kind, outcome) {
 export function handleSummary(data) {
   const outcomes = Object.fromEntries(KINDS.map((kind) => [kind, outcomeOf(kind, data.metrics)]));
   const dropped = data.metrics.dropped_iterations?.values.count ?? 0;
+  const resentCount = data.metrics.ingest_resent?.values.count ?? 0;
   const metadata = {
     duration_seconds: DURATION_SECONDS,
     ingests_per_second: INGESTS_PER_SECOND,
     reads_per_second: READS_PER_SECOND,
+    resend_period: RESEND_PERIOD,
+    resend_delay_seconds: RESEND_DELAY_SECONDS,
     timeout_seconds: TIMEOUT_SECONDS,
     started_at: data.setup_data ? new Date(data.setup_data.startedAtMs).toISOString() : null,
   };
   return {
-    stdout: KINDS.map((kind) => lineOf(kind, outcomes[kind])).join('') + `보내지 못한 요청 ${dropped}\n`,
-    [`${config.resultDir}/${RUN_ID}-steady.json`]: JSON.stringify({ run_id: RUN_ID, metadata, outcomes, dropped }, null, 2),
+    stdout: KINDS.map((kind) => lineOf(kind, outcomes[kind])).join('') + `다시 보낸 요청 ${resentCount}\n보내지 못한 요청 ${dropped}\n`,
+    [`${config.resultDir}/${RUN_ID}-steady.json`]: JSON.stringify({ run_id: RUN_ID, metadata, outcomes, resent: resentCount, dropped }, null, 2),
   };
 }

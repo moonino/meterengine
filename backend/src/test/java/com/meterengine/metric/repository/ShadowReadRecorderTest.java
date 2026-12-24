@@ -42,6 +42,14 @@ class ShadowReadRecorderTest {
     assertThat(countOf(ShadowReadRecorder.FAILED)).isEqualTo(1);
   }
 
+  @Test
+  void 견주는_저장소가_계산하지_못한_조회는_실패가_아니라_견줄_수_없음으로_센다() {
+    recorder.recordUncomputable(metric, new UncomputableUsageException("아직 계산하지 않는 집계다"));
+
+    assertThat(countOf(ShadowReadRecorder.UNCOMPUTABLE)).isEqualTo(1);
+    assertThat(countOf(ShadowReadRecorder.FAILED)).isZero();
+  }
+
   private double countOf(String result) {
     return meterRegistry
         .get(ShadowReadRecorder.SHADOW_READ_COUNTER_NAME)

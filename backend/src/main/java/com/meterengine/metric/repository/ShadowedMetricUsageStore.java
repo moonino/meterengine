@@ -54,6 +54,9 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
       differences =
           UsageComparison.differences(
               primaryQuantities, shadow.aggregate(metric, start, end, receivedBefore, customerIds));
+    } catch (UncomputableUsageException uncomputable) {
+      shadowReadRecorder.recordUncomputable(metric, uncomputable);
+      return;
     } catch (RuntimeException shadowFailure) {
       // 견주는 저장소는 아직 응답의 근거가 아니다. 그쪽 조회나 견주기가 실패해도 기준 저장소의 답은 나가야 한다.
       shadowReadRecorder.recordFailure(metric, shadowFailure);

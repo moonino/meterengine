@@ -1,0 +1,8 @@
+package com.meterengine.event.api;
+
+// 이벤트 저장소를 옮기는 단계 가운데 다른 도메인이 알아야 하는 것만 답한다.
+public interface EventStoreTransition {
+
+  // 응답은 PostgreSQL로 하면서 같은 조회를 ClickHouse에서도 내어 견주는 단계인가.
+  boolean shadowsReads();
+}

@@ -54,4 +54,18 @@ class EventStoreStageCacheTest {
 
     assertThat(eventStoreStageCache.current()).isEqualTo(EventStoreStage.DUAL_WRITE);
   }
+
+  @Test
+  void 이중_쓰기_단계에서는_그림자_조회를_하지_않는다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.DUAL_WRITE);
+
+    assertThat(eventStoreStageCache.shadowsReads()).isFalse();
+  }
+
+  @Test
+  void 그림자_조회_단계에서는_그림자_조회를_한다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.SHADOW_READ);
+
+    assertThat(eventStoreStageCache.shadowsReads()).isTrue();
+  }
 }

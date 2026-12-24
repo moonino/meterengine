@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -106,6 +107,19 @@ class ShadowedMetricUsageStoreTest {
 
     assertThatThrownBy(() -> aggregateWith(ON)).isSameAs(primaryFailure);
     verifyNoInteractions(shadow, recorder);
+  }
+
+  @Test
+  void 견주는_저장소가_계산하지_못하는_집계는_실패와_따로_기록한다() {
+    UncomputableUsageException uncomputable = new UncomputableUsageException("아직 계산하지 않는 집계다");
+    when(primary.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY);
+    when(shadow.aggregate(any(), any(), any(), any(), any())).thenThrow(uncomputable);
+
+    AggregatedQuantities answer = aggregateWith(ON);
+
+    assertThat(answer).isSameAs(THIRTY);
+    verify(recorder).recordUncomputable(metric, uncomputable);
+    verify(recorder, never()).recordFailure(any(), any());
   }
 
   private AggregatedQuantities aggregateWith(ShadowReadSwitch shadowReadSwitch) {

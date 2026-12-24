@@ -38,6 +38,7 @@
   - 조회 스레드를 줄이는 기준(`max_threads_min_free_memory_per_thread`)을 256MiB로 낮춰 두었다. 기본값 1GiB로는 3Gi 파드에서 같은 조회의 스레드가 2개와 1개를 오간다. 잰 값은 [`measurements/sort-key/README.md`](../../measurements/sort-key/README.md)의 "조회 스레드 수"에 있다.
   - 이벤트 표는 `scripts/up.sh`가 [`backend/src/main/resources/clickhouse/event.sql`](../../backend/src/main/resources/clickhouse/event.sql)로 만든다. backend의 시험이 쓰는 것과 같은 파일이다.
   - 전환 단계가 1이면 consumer가 이벤트를 여기에도 쓴다. 부하 중에 켜고 잰 값은 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)에 있다.
+  - 단계를 2로 올리면 사용량 조회마다 ClickHouse의 집계와 견준다. 켜고 잰 값은 [`measurements/shadow-read/README.md`](../../measurements/shadow-read/README.md)에 있다. 재고 나서 단계는 1로 돌려 두었다.
   - 이중 쓰기를 켜기 전에 쌓인 이벤트도 옮겨 두었다. 지금은 PostgreSQL과 건수가 같다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.

@@ -1,0 +1,27 @@
+# 운영 도구(OT-CONTAINER-KIT redis-operator)가 이 정의를 보고 StatefulSet, Service, 볼륨을 만든다.
+# 비밀번호는 두지 않았다. Service가 ClusterIP라 클러스터 안에서만 닿는다. 노트북 전용 구성이다.
+apiVersion: redis.redis.opstreelabs.in/v1beta2
+kind: Redis
+metadata:
+  name: redis
+  namespace: meterengine
+spec:
+  # 요청이 지나가는 길에 있어 backend와 같은 노드에 둔다.
+  nodeSelector: { meterengine/node: app }
+  # 공식 이미지의 redis 사용자다. 설정을 만드는 준비 컨테이너가 같은 사용자여야 Redis가 만든 기록 폴더를 읽는다.
+  podSecurityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
+  kubernetesConfig:
+    # 운영 도구가 주는 이미지는 8.10.1까지다. 시험에 쓴 판과 같은 공식 이미지를 쓴다.
+    image: redis:8.12.2
+    imagePullPolicy: IfNotPresent
+    # 초당 100건으로 한 시간이면 번호 36만 개, 82MiB쯤이다.
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 256Mi }
+  # 볼륨이 있으면 운영 도구가 디스크 기록(appendonly yes)을 켠다. 내보내는 간격은 Redis 기본값인 1초다.
+  storage:
+    volumeClaimTemplate:
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: 2Gi }

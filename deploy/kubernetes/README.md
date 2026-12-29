@@ -22,11 +22,13 @@
 | postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
 | kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
 | clickhouse | ClickHouseInstallation | 1 | CPU 2, 메모리 3Gi | ClickHouse 26.8 한 대, 볼륨 20Gi. 전환 단계가 1 이상이면 consumer가 이벤트를 여기에도 쓴다 |
+| redis | Redis | 1 | 메모리 256Mi | Redis 8.12.2 한 대, 볼륨 2Gi. 중복 확인 창이 번호를 기억할 자리다. backend는 아직 붙지 않는다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
 | argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
 | prometheus | 차트 | Prometheus, Grafana, 오퍼레이터, kube-state-metrics 하나씩. node-exporter는 노드마다 | 메모리 합 1,376Mi | 노드와 파드의 지표를 이틀 치 쌓아 두고 그래프로 본다. node-exporter 말고는 ops 노드에 뜬다 |
 | clickhouse-operator | 차트 | 1 | 메모리 128Mi | `ClickHouseInstallation`을 보고 ClickHouse의 StatefulSet, Service, 설정을 만든다(Altinity). ops 노드에 뜬다 |
+| redis-operator | 차트 | 1 | 메모리 128Mi | `Redis`를 보고 Redis의 StatefulSet, Service, 볼륨을 만든다(OT-CONTAINER-KIT). ops 노드에 뜬다 |
 
 - backend의 한도는 [`measurements/local-baseline`](../../measurements/local-baseline/README.md)의 Compose 측정 환경과 같다. 저장소의 한도는 제 노드에 들어가게 줄였다. 메모리는 요청과 한도를 같게 둔다.
 - 같은 역할의 파드는 앱 노드 두 대에 나뉘어 뜬다(`topologySpreadConstraints`). 권고로만 두면 빈 노드 한 대에 몰린다.
@@ -40,6 +42,12 @@
   - 전환 단계가 1이면 consumer가 이벤트를 여기에도 쓴다. 부하 중에 켜고 잰 값은 [`measurements/dual-write/README.md`](../../measurements/dual-write/README.md)에 있다.
   - 단계를 2로 올리면 사용량 조회마다 ClickHouse의 집계와 견준다. 켜고 잰 값은 [`measurements/shadow-read/README.md`](../../measurements/shadow-read/README.md)에 있다. 재고 나서 단계는 1로 돌려 두었다.
   - 이중 쓰기를 켜기 전에 쌓인 이벤트도 옮겨 두었다. 지금은 PostgreSQL과 건수가 같다.
+- Redis는 한 대이고 app 노드에 뜬다. 요청이 지나가는 길에 있어 backend와 같은 노드에 두었다. `infra/redis.yaml`의 `Redis`를 운영 도구가 읽어 만든다.
+  - 이미지는 공식 `redis:8.12.2`다. 운영 도구가 주는 이미지는 8.10.1까지이고 backend의 시험은 8.12.2에서 돌렸다.
+  - 운영 도구는 원래 제 이미지에 든 시작 스크립트로 설정을 만든다. 공식 이미지에는 그 스크립트가 없어, 그대로 띄우면 디스크 기록(`appendonly`)이 꺼진다. 그 상태로 번호 1,500개를 쓰고 강제로 죽였더니 마지막 500개가 사라졌다.
+  - 그래서 운영 도구의 `GenerateConfigInInitContainer` 기능을 켰다. 준비 컨테이너가 설정 파일을 만들고 Redis가 그 파일로 뜬다. 켠 뒤에는 강제로 죽여도 1,500개가 그대로 남았다. 운영 도구가 실험 단계로 적어 둔 기능이다.
+  - 디스크에는 1초마다 내보낸다(Redis의 기본값). 갑자기 죽으면 잃는 것은 마지막 1초다.
+  - 비밀번호는 두지 않았다. Service가 ClusterIP라 클러스터 안에서만 닿는다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -49,11 +57,11 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 
 | 역할 | 대수 | 크기 | 파드 몫 | 본뜬 인스턴스 | 뜨는 것 |
 | --- | --- | --- | --- | --- | --- |
-| app | 2 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium | ingest, api, consumer, traefik |
+| app | 2 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium | ingest, api, consumer, traefik, redis |
 | db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
 | kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka 브로커 하나씩 |
 | clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | clickhouse |
-| ops | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana, clickhouse-operator |
+| ops | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana, clickhouse-operator, redis-operator |
 
 - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
 - 노드마다 `meterengine/node` 라벨에 역할이 있다. app이 아닌 노드는 같은 키의 taint로 막아 제 역할의 파드만 받는다.
@@ -67,12 +75,13 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | --- | --- |
 | `kind/cluster.yaml` | control-plane의 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
 | `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 역할마다 정한 수와 크기로 자른다. 수와 크기는 이 파일의 상수다 |
-| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse |
+| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse, Redis |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
 | `ops/prometheus-values.yaml` | kube-prometheus-stack 차트에 주는 값 |
 | `ops/clickhouse-operator-values.yaml` | Altinity clickhouse-operator 차트에 주는 값 |
+| `ops/redis-operator-values.yaml` | OT-CONTAINER-KIT redis-operator 차트에 주는 값 |
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute, 이벤트를 옮기는 Job(꺼 둔다) |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
@@ -223,5 +232,6 @@ deploy/kubernetes/scripts/down.sh
 ## 아직 없는 것
 
 - backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
+- backend가 Redis에 붙어 중복 확인 창을 켜는 것, Redis의 이중화.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

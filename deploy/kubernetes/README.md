@@ -25,7 +25,7 @@
 | redis | Redis | 1 | 메모리 256Mi | Redis 8.12.2 한 대, 볼륨 2Gi. consumer가 저장한 번호를 1시간 동안 여기에 기억해 두고, 같은 번호가 다시 오면 저장 전에 가려낸다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
-| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
+| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. backend(api, ingest, consumer)를 맡는다. ops 노드에 뜬다 |
 | prometheus | 차트 | Prometheus, Grafana, 오퍼레이터, kube-state-metrics 하나씩. node-exporter는 노드마다 | 메모리 합 1,376Mi | 노드와 파드의 지표를 이틀 치 쌓아 두고 그래프로 본다. node-exporter 말고는 ops 노드에 뜬다 |
 | clickhouse-operator | 차트 | 1 | 메모리 128Mi | `ClickHouseInstallation`을 보고 ClickHouse의 StatefulSet, Service, 설정을 만든다(Altinity). ops 노드에 뜬다 |
 | redis-operator | 차트 | 1 | 메모리 128Mi | `Redis`를 보고 Redis의 StatefulSet, Service, 볼륨을 만든다(OT-CONTAINER-KIT). ops 노드에 뜬다 |
@@ -80,20 +80,21 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
+| `ops/argocd-application.yaml` | Argo CD에게 backend를 맡기는 정의. 차트는 이 저장소에서, 값은 배포 구성 저장소에서 읽게 한다 |
 | `ops/prometheus-values.yaml` | kube-prometheus-stack 차트에 주는 값 |
 | `ops/clickhouse-operator-values.yaml` | Altinity clickhouse-operator 차트에 주는 값 |
 | `ops/redis-operator-values.yaml` | OT-CONTAINER-KIT redis-operator 차트에 주는 값 |
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute, 이벤트를 옮기는 Job(꺼 둔다) |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
-| `scripts/build-image.sh` | 차트의 `image.tag`가 가리키는 커밋으로 이미지를 만들어 노드에 싣는다 |
+| `scripts/build-image.sh` | 주어진 커밋으로 이미지를 만들어 노드에 싣는다 |
 | `scripts/down.sh` | 클러스터를 지운다 |
 
 ## 사전 준비
 
 - Docker(메모리 24GB), kind, kubectl, helm.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
-- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack, clickhouse-operator 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다.
+- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack, clickhouse-operator, redis-operator 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다. backend의 판은 배포 구성 저장소의 값 파일에서 읽는다.
 
 ## 띄우기
 
@@ -149,22 +150,26 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 ```
 
 - `http://localhost:18081`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 비밀번호는 설치할 때 클러스터 안에서 만들어진 값이다.
-- 아직 Argo CD가 맡은 배포는 없다. backend는 지금처럼 `helm upgrade`로 올린다.
+- Argo CD가 맡은 것은 backend 하나다(`meterengine`). 저장소와 운영 도구는 `scripts/up.sh`가 올린다.
+- 지금 상태는 화면 없이도 본다: `kubectl -n argocd get application meterengine`. `Synced`는 클러스터가 Git과 같다는 뜻이고 `Healthy`는 파드가 모두 준비됐다는 뜻이다.
 
 ## 새 판 올리기
 
-1. `chart/values.yaml`의 `image.tag`를 올릴 커밋으로 바꾼다.
-2. 이미지를 만들고 차트를 올린다.
+backend는 Argo CD가 올린다. 양식(차트)은 이 저장소의 `transition` 브랜치에서, 값(판과 대수)은 배포 구성 저장소 [moonino/meterengine-deploy](https://github.com/moonino/meterengine-deploy)의 `meterengine/values.yaml`에서 읽는다.
+
+1. 올릴 커밋의 이미지를 만들어 노드에 싣는다. 이미지 저장소가 없어 먼저 실어야 한다.
+2. 배포 구성 저장소에서 `image.tag`를 그 커밋으로 바꿔 커밋하고 push한다.
 
 ```
-deploy/kubernetes/scripts/build-image.sh
-source deploy/kubernetes/scripts/env.sh
-helm upgrade meterengine deploy/kubernetes/chart -n meterengine --reset-values
+deploy/kubernetes/scripts/build-image.sh <커밋>
 ```
 
-- `--reset-values`를 빼면 helm이 앞에서 `--set`으로 준 값(측정 스크립트가 준 태그 같은 것)을 그대로 다시 써서 `image.tag`를 바꿔도 옛 판이 남는다.
+- Argo CD는 3분마다 Git을 본다. 기다리지 않으려면 `kubectl -n argocd annotate application meterengine argocd.argoproj.io/refresh=normal --overwrite`로 바로 보게 한다.
 - 파드는 하나씩 바뀐다. 새 파드가 준비된 뒤에 옛 파드가 내려간다(`maxSurge: 1`, `maxUnavailable: 0`).
-- 되돌릴 때는 `image.tag`를 앞의 커밋으로 돌리고 같은 명령을 실행한다.
+- 되돌릴 때는 배포 구성 저장소의 커밋을 되돌려(`git revert`) push한다.
+- 클러스터를 직접 바꾸면 Argo CD가 Git의 내용으로 되돌린다(`selfHeal`). `kubectl scale`로 api를 3대로 늘렸더니 몇 초 뒤 2대로 돌아왔다. 대수를 바꾸려면 배포 구성 저장소의 값을 바꾼다.
+- 넘겨받을 때 파드는 다시 뜨지 않았다. 배포 구성 저장소의 값으로 만든 결과가 그때 클러스터에 떠 있던 것과 같았다.
+- `measurements/`의 스크립트 가운데 `helm upgrade`로 값을 잠깐 바꾸는 넷(`backfill-under-load.sh`, `reads-during-backfill.sh`, `switch-under-load.sh`, `rollout-under-load.sh`)은 Argo CD에 맡기기 전에 쓴 것이다. 지금 그대로 돌리면 바꾼 값을 Argo CD가 되돌린다. 아직 고치지 않았다.
 
 ## 이미 쌓인 이벤트를 ClickHouse로 옮기기
 
@@ -234,5 +239,5 @@ deploy/kubernetes/scripts/down.sh
 
 - backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
 - Redis의 이중화.
-- Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
+- 저장소와 운영 도구를 Argo CD에 맡기는 것, 이미지 저장소, 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

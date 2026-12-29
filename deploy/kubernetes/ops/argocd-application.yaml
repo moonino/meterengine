@@ -1,0 +1,27 @@
+# Argo CD가 backend를 맡는다. 양식(차트)은 이 저장소에서, 값(판과 대수)은 배포 구성 저장소에서 읽어 클러스터를 맞춘다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meterengine
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: meterengine
+  sources:
+    - repoURL: https://github.com/moonino/meterengine.git
+      targetRevision: transition
+      path: deploy/kubernetes/chart
+      helm:
+        releaseName: meterengine
+        valueFiles:
+          - $values/meterengine/values.yaml
+    - repoURL: https://github.com/moonino/meterengine-deploy.git
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    # Git이 바뀌면 스스로 맞추고(automated), Git에서 빠진 것은 지우고(prune), 누가 클러스터를 직접 바꾸면 Git의 내용으로 되돌린다(selfHeal).
+    automated:
+      prune: true
+      selfHeal: true

@@ -135,7 +135,7 @@ kubectl -n monitoring get secret prometheus-grafana -o jsonpath='{.data.admin-pa
 - `http://localhost:13000`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 차트가 넣어 주는 대시보드(노드, 파드, 네임스페이스별 사용량)가 있다.
 - Prometheus는 15초마다 걷고 이틀 치를 둔다. 걷는 것은 노드(node-exporter), 파드(kubelet), 쿠버네티스 객체의 상태(kube-state-metrics)다.
 - 끈 것: Alertmanager(알림을 받을 곳이 없다), API 서버와 컨트롤 플레인 구성 요소의 지표.
-- ops 노드는 메모리 요청 합이 파드 몫의 71%다(2,578Mi). 처음에는 3GB로 잘라 95%였고 Grafana가 384Mi 한도에서 메모리 부족으로 다섯 번 죽어, 본뜬 인스턴스의 크기인 4GB로 키우고 Grafana의 한도를 512Mi로 올렸다. 아래 그림은 키우기 전의 값이다.
+- ops 노드는 메모리 요청 합이 파드 몫의 75%다(2,706Mi. Redis 운영 도구를 올리기 전에는 2,578Mi로 71%였다). 처음에는 3GB로 잘라 95%였고 Grafana가 384Mi 한도에서 메모리 부족으로 다섯 번 죽어, 본뜬 인스턴스의 크기인 4GB로 키우고 Grafana의 한도를 512Mi로 올렸다. 아래 그림은 키우기 전의 값이다.
 
 ![ops 노드의 도구별 메모리와 한도](../../docs/transition/2026-12-23/figures/day4-ops-memory.png)
 

@@ -1,7 +1,7 @@
 image:
   repository: meterengine-backend
   # 배포할 판. 이 값을 바꾸면 롤링 업데이트가 시작된다
-  tag: 03ceaef
+  tag: eb29af8
 
 # 역할마다 Deployment 하나. receivesRequests가 있는 역할만 Service를 만든다.
 roles:
@@ -41,6 +41,12 @@ clickhouse:
   url: http://clickhouse:8123
   database: default
   secretName: clickhouse
+# 중복 확인 창이 번호를 기억하는 곳. 창을 켰을 때만 붙는다
+redis:
+  url: redis://redis:6379
+# 컨슈머가 저장한 번호를 기억하는 시간. 비우면 창을 두지 않는다
+duplicateWindow:
+  size: 1h
 kafka:
   bootstrapServers: kafka:9092
   # 이벤트 토픽의 복제 수. 브로커 수와 같게 둔다

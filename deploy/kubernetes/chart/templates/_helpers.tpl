@@ -14,6 +14,8 @@
   valueFrom: { secretKeyRef: { name: {{ .root.Values.clickhouse.secretName }}, key: username } }
 - name: CLICKHOUSE_PASSWORD
   valueFrom: { secretKeyRef: { name: {{ .root.Values.clickhouse.secretName }}, key: password } }
+- { name: REDIS_URL, value: {{ .root.Values.redis.url | quote }} }
+- { name: EVENT_DUPLICATE_WINDOW_SIZE, value: {{ .root.Values.duplicateWindow.size | quote }} }
 - { name: EVENT_WRITE_PATH, value: kafka }
 - { name: KAFKA_BOOTSTRAP_SERVERS, value: {{ .root.Values.kafka.bootstrapServers | quote }} }
 - { name: KAFKA_CREATE_TOPICS, value: "true" }

@@ -10,6 +10,7 @@
 | --- | --- |
 | `scripts/recreate-under-load.sh` | Compose에서 부하를 건 채 backend 컨테이너를 새로 띄운다 |
 | `scripts/rollout-under-load.sh` | 클러스터에서 부하를 건 채 api와 ingest 파드를 전부 새로 갈아 끼운다 |
+| `scripts/gitops-rollout-under-load.sh` | 클러스터에서 부하를 건 채 배포 구성 저장소의 이미지 태그를 바꿔 push하고, Argo CD가 파드를 갈아 끼우는 동안의 실패를 센다 |
 
 ## Compose에서 재기
 
@@ -80,4 +81,33 @@ measurements/rolling-update/scripts/rollout-under-load.sh <실행 이름> [차�
 - 교체 중에 앱 노드 두 대는 CPU 한도(2개)까지 썼고, 노드 전체의 합은 가장 높을 때 4.3개였다(5초마다 `docker stats`로 본 값).
 - 이날부터 노트북의 저전력 모드를 끄고 잰다. 교체 시간을 12월 16일의 값과 견주지 않는다.
 
-재지 않은 것: 이미지가 바뀌는 실제 배포, DB 스키마가 바뀌는 배포, 초당 100건보다 큰 부하, 처리에 오래 걸리는 요청(사용량 조회)을 받는 중의 교체.
+재지 않은 것: DB 스키마가 바뀌는 배포, 초당 100건보다 큰 부하, 처리에 오래 걸리는 요청(사용량 조회)을 받는 중의 교체.
+
+## Argo CD로 올릴 때 (2026-12-29)
+
+backend 배포를 Argo CD에 맡긴 뒤, 실제로 판을 올리는 방법 그대로 쟀다. 배포 구성 저장소([moonino/meterengine-deploy](https://github.com/moonino/meterengine-deploy))의 이미지 태그를 바꿔 push하면 Argo CD가 알아채고 파드를 갈아 끼운다.
+
+```
+deploy/kubernetes/scripts/build-image.sh <올릴 커밋>
+measurements/rolling-update/scripts/gitops-rollout-under-load.sh <실행 이름> <올릴 커밋>
+```
+
+- 올릴 커밋의 이미지를 먼저 노드에 싣는다. 이미지 저장소가 없어서다. 없으면 스크립트가 시작하지 않는다.
+- 부하를 걸고 20초 뒤에 태그를 바꾼 커밋을 push한다. Argo CD는 3분마다 Git을 보므로, 재는 시간 안에 들어오게 바로 보라고 알린다(`argocd.argoproj.io/refresh`).
+- 배포 구성 저장소는 포크 옆의 `meterengine-deploy` 폴더에 받아 둔다. 다른 곳이면 `DEPLOY_REPOSITORY`로 준다.
+- 실행할 때마다 배포 구성 저장소에 커밋이 하나 생긴다.
+
+전환 단계 1, 중복 확인 창 1시간, 수집 초당 100건과 조회 초당 5건을 120초. 두 판(`eb29af8`, `bab7990`)을 오가며 세 번 쟀다. 두 판은 backend의 코드가 같고 이미지 태그만 다르다.
+
+| 실행 | 바꾼 판 | 수집 실패 | 조회 실패 | push에서 Argo CD의 적용까지 | push에서 교체가 끝나기까지 | 보내지 못한 요청 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `eb29af8`에서 `bab7990`으로 | 0 / 12,001 | 0 / 600 | 6초 | 57초 | 0 |
+| 2 | `bab7990`에서 `eb29af8`로 | 0 / 12,001 | 0 / 601 | 4초 | 66초 | 0 |
+| 3 | `eb29af8`에서 `bab7990`으로 | 0 / 12,001 | 0 / 601 | 4초 | 60초 | 0 |
+
+- 세 번 모두 실패한 요청이 없다. 기획서의 3일 차 판단 지점(부하 중 배포 세 번에 실패 0건)을 채운다.
+- push한 뒤 4~6초면 Argo CD가 새 태그를 클러스터에 적용한다. 바로 보라고 알렸을 때의 값이다. 알리지 않으면 최대 3분을 더 기다린다.
+- 교체는 57~66초 걸린다. 12월 21일에 helm으로 갈아 끼울 때의 41~43초보다 길다. 그때는 api와 ingest만 셌고 지금은 consumer까지 기다린다. 판 사이의 조건도 달라(이중 쓰기, 중복 확인 창) 두 값을 그대로 견주지 않는다.
+- 세 번 뒤 두 저장소의 건수가 같다(1,480,765). Argo CD의 상태는 `Synced`, `Healthy`다.
+
+재지 않은 것: 코드가 실제로 달라진 판 사이의 교체, Argo CD가 3분 주기로 스스로 알아챌 때 걸리는 시간, 배포를 되돌리는(`git revert`) 길의 시간.

@@ -15,7 +15,7 @@ configs:
   params:
     # 입구를 열지 않고 포트 포워드로만 본다. 그래서 서버의 TLS를 끈다.
     server.insecure: true
-# 운영 도구 노드의 파드 몫(2.5Gi)을 지표 수집 도구와 나눠 쓰게 한도를 둔다
+# 운영 도구 노드의 파드 몫(3.5Gi)을 지표 수집 도구와 나눠 쓰게 한도를 둔다
 controller:
   resources:
     requests: { cpu: 100m, memory: 384Mi }

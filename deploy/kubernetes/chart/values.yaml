@@ -1,6 +1,6 @@
 image:
   repository: meterengine-backend
-  # 배포할 판. 이 값을 바꾸면 롤링 업데이트가 시작된다
+  # 차트만 따로 렌더링할 때 쓰는 기본값이다. 클러스터에 올리는 판은 배포 구성 저장소(moonino/meterengine-deploy)의 값이 덮어쓴다
   tag: eb29af8
 
 # 역할마다 Deployment 하나. receivesRequests가 있는 역할만 Service를 만든다.

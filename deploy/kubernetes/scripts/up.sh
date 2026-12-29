@@ -11,6 +11,8 @@ PROMETHEUS_STACK_CHART_VERSION=96.9.4
 CLICKHOUSE_OPERATOR_CHART_VERSION=0.28.0
 REDIS_OPERATOR_CHART_VERSION=0.28.1
 CLICKHOUSE_POD=chi-meterengine-events-0-0-0
+# backend를 어떤 판으로 몇 대 띄울지 적은 배포 구성 저장소의 값 파일. Argo CD가 읽는 것과 같은 파일이다.
+DEPLOY_VALUES_URL=https://raw.githubusercontent.com/moonino/meterengine-deploy/main/meterengine/values.yaml
 WAIT=300s
 
 if ! kind get clusters | grep -qx "$CLUSTER_NAME"; then
@@ -48,9 +50,12 @@ helm upgrade --install prometheus kube-prometheus-stack --repo https://prometheu
   --version "$PROMETHEUS_STACK_CHART_VERSION" -n monitoring --create-namespace \
   -f "$KUBERNETES_HOME/ops/prometheus-values.yaml" --wait --timeout "$WAIT"
 
-"$KUBERNETES_HOME/scripts/build-image.sh"
-# 측정 스크립트가 --set으로 준 값이 남아 있으면 helm이 그대로 다시 쓴다. 차트에 적힌 값으로 올린다.
-helm upgrade --install meterengine "$KUBERNETES_HOME/chart" -n "$NAMESPACE" --reset-values
+# 이미지 저장소가 없다. Argo CD가 올릴 판의 이미지를 노드에 먼저 실어 둔다.
+image_tag="$(curl -fsSL "$DEPLOY_VALUES_URL" | awk '/^  tag:/ {print $2}')"
+"$KUBERNETES_HOME/scripts/build-image.sh" "$image_tag"
+# backend는 helm으로 직접 올리지 않는다. Argo CD가 Git의 차트와 값을 읽어 올리고 그 상태로 유지한다.
+kubectl apply -f "$KUBERNETES_HOME/ops/argocd-application.yaml"
+kubectl -n argocd wait application/meterengine --for=jsonpath='{.status.sync.status}'=Synced --timeout="$WAIT"
 for role in api ingest consumer; do
   kubectl -n "$NAMESPACE" rollout status "deployment/$role" --timeout="$WAIT"
 done

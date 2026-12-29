@@ -6,11 +6,11 @@ import com.meterengine.event.repository.EventStoreStageCache;
 import com.meterengine.event.service.EventCountReconciliation;
 import com.meterengine.scheduling.dto.ScheduledJobResult;
 import com.meterengine.scheduling.service.ScheduledJobRunService;
+import com.meterengine.scheduling.service.ScheduledSlot;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -51,7 +51,7 @@ public class EventCountReconciliationScheduler {
     if (!eventStoreStageCache.current().writesToClickHouse()) {
       return;
     }
-    OffsetDateTime slot = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES);
+    OffsetDateTime slot = ScheduledSlot.nearestMinute(clock);
     scheduledJobRunService.run(JOB_NAME, slot, () -> reconcileUntil(slot));
   }
 

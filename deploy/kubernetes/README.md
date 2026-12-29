@@ -22,7 +22,7 @@
 | postgres | StatefulSet | 1 | CPU 2, 메모리 3Gi | 볼륨 20Gi |
 | kafka | StatefulSet | 3 | CPU 2, 메모리 1280Mi | 브로커 3대, 복제 3, 브로커마다 볼륨 20Gi |
 | clickhouse | ClickHouseInstallation | 1 | CPU 2, 메모리 3Gi | ClickHouse 26.8 한 대, 볼륨 20Gi. 전환 단계가 1 이상이면 consumer가 이벤트를 여기에도 쓴다 |
-| redis | Redis | 1 | 메모리 256Mi | Redis 8.12.2 한 대, 볼륨 2Gi. 중복 확인 창이 번호를 기억할 자리다. backend는 아직 붙지 않는다 |
+| redis | Redis | 1 | 메모리 256Mi | Redis 8.12.2 한 대, 볼륨 2Gi. consumer가 저장한 번호를 1시간 동안 여기에 기억해 두고, 같은 번호가 다시 오면 저장 전에 가려낸다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
 | argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. ops 노드에 뜬다 |
@@ -48,6 +48,7 @@
   - 그래서 운영 도구의 `GenerateConfigInInitContainer` 기능을 켰다. 준비 컨테이너가 설정 파일을 만들고 Redis가 그 파일로 뜬다. 켠 뒤에는 강제로 죽여도 1,500개가 그대로 남았다. 운영 도구가 실험 단계로 적어 둔 기능이다.
   - 디스크에는 1초마다 내보낸다(Redis의 기본값). 갑자기 죽으면 잃는 것은 마지막 1초다.
   - 비밀번호는 두지 않았다. Service가 ClusterIP라 클러스터 안에서만 닿는다.
+  - consumer는 차트의 `duplicateWindow.size`(1시간) 동안 번호를 기억한다. 비우면 창을 두지 않고 Redis에 붙지 않는다. 켜고 잰 값은 [`measurements/duplicate-window/README.md`](../../measurements/duplicate-window/README.md)의 "창을 켰을 때"에 있다.
 - 예약 작업은 api 파드 둘에서 모두 돈다. 같은 회차를 한 번만 실행하는 것은 backend가 `scheduled_job_run` 표의 유일 조건으로 막는다.
 - backend는 `local` 프로파일로 뜬다. 데모 도입사와 공개된 로컬 키가 들어간다. 비밀값도 노트북 전용 값이다.
 
@@ -232,6 +233,6 @@ deploy/kubernetes/scripts/down.sh
 ## 아직 없는 것
 
 - backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
-- backend가 Redis에 붙어 중복 확인 창을 켜는 것, Redis의 이중화.
+- Redis의 이중화.
 - Argo CD에 backend 배포를 맡기는 것(설치만 돼 있다), 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

@@ -6,11 +6,11 @@ import com.meterengine.metric.dto.ReconciliationResult;
 import com.meterengine.pricing.service.ChargeReconciliation;
 import com.meterengine.scheduling.dto.ScheduledJobResult;
 import com.meterengine.scheduling.service.ScheduledJobRunService;
+import com.meterengine.scheduling.service.ScheduledSlot;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
-import java.time.temporal.ChronoUnit;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -47,7 +47,7 @@ public class ChargeReconciliationScheduler {
     if (!eventStoreTransition.writesToClickHouse()) {
       return;
     }
-    OffsetDateTime slot = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MINUTES);
+    OffsetDateTime slot = ScheduledSlot.nearestMinute(clock);
     scheduledJobRunService.run(JOB_NAME, slot, () -> reconcileUntil(slot));
   }
 

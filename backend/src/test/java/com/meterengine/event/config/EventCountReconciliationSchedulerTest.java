@@ -47,7 +47,7 @@ class EventCountReconciliationSchedulerTest {
           scheduledJobRunService,
           eventCountReconciliation,
           eventStoreStageCache,
-          Clock.fixed(Instant.parse("2026-12-24T19:30:12Z"), ZoneOffset.UTC));
+          Clock.fixed(Instant.parse("2026-12-24T19:29:59.971Z"), ZoneOffset.UTC));
 
   @Test
   void ClickHouse에_쓰지_않는_단계에서는_견주지_않는다() {
@@ -59,7 +59,7 @@ class EventCountReconciliationSchedulerTest {
   }
 
   @Test
-  void 분_단위로_자른_슬롯으로_실행기를_거친다() {
+  void 정각_직전에_울려도_그_정각을_슬롯으로_실행기를_거친다() {
     when(eventStoreStageCache.current()).thenReturn(EventStoreStage.DUAL_WRITE);
 
     scheduler.reconcile();

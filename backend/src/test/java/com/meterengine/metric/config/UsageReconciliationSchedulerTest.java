@@ -27,7 +27,7 @@ class UsageReconciliationSchedulerTest {
 
   private static final String JOB_NAME = "usage_reconciliation";
   // 2027-01-01 04:40 KST다. 여유를 뺀 시각은 UTC로는 12월이고 청구 시간대로는 1월이다.
-  private static final Instant NOW = Instant.parse("2026-12-31T19:40:12Z");
+  private static final Instant NOW = Instant.parse("2026-12-31T19:39:59.971Z");
   private static final OffsetDateTime SLOT = OffsetDateTime.parse("2026-12-31T19:40Z");
   private static final OffsetDateTime SLOT_MINUS_MARGIN = OffsetDateTime.parse("2026-12-31T19:35Z");
   private static final YearMonth THIS_MONTH = YearMonth.of(2027, 1);
@@ -54,7 +54,7 @@ class UsageReconciliationSchedulerTest {
   }
 
   @Test
-  void 분_단위로_자른_슬롯으로_실행기를_거친다() {
+  void 정각_직전에_울려도_그_정각을_슬롯으로_실행기를_거친다() {
     when(eventStoreTransition.writesToClickHouse()).thenReturn(true);
 
     scheduler.reconcile();

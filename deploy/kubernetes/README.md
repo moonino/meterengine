@@ -53,7 +53,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | db | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | db.t4g.medium | postgres |
 | kafka | 3 | 2 vCPU, 2GB | 메모리 1.5Gi | kafka.t3.small | kafka 브로커 하나씩 |
 | clickhouse | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | 팀 환경에 없다 | clickhouse |
-| ops | 1 | 2 vCPU, 3GB | 메모리 2.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana, clickhouse-operator |
+| ops | 1 | 2 vCPU, 4GB | 메모리 3.5Gi | t4g.medium(팀의 모니터링 서버) | metrics-server, Argo CD, Prometheus, Grafana, clickhouse-operator |
 
 - kind의 노드는 그대로 두면 노트북 전체를 자기 용량으로 안다. kubelet의 예약(`system-reserved`)으로 파드 몫을 줄이고, 노드 컨테이너에 CPU와 메모리 한도를 건다.
 - 노드마다 `meterengine/node` 라벨에 역할이 있다. app이 아닌 노드는 같은 키의 taint로 막아 제 역할의 파드만 받는다.
@@ -125,7 +125,7 @@ kubectl -n monitoring get secret prometheus-grafana -o jsonpath='{.data.admin-pa
 - `http://localhost:13000`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 차트가 넣어 주는 대시보드(노드, 파드, 네임스페이스별 사용량)가 있다.
 - Prometheus는 15초마다 걷고 이틀 치를 둔다. 걷는 것은 노드(node-exporter), 파드(kubelet), 쿠버네티스 객체의 상태(kube-state-metrics)다.
 - 끈 것: Alertmanager(알림을 받을 곳이 없다), API 서버와 컨트롤 플레인 구성 요소의 지표.
-- ops 노드는 메모리 요청 합이 파드 몫의 95%다. 도구를 더 올리려면 먼저 한도를 다시 나눈다.
+- ops 노드는 메모리 요청 합이 파드 몫의 71%다(2,578Mi). 처음에는 3GB로 잘라 95%였고 Grafana가 384Mi 한도에서 메모리 부족으로 다섯 번 죽어, 본뜬 인스턴스의 크기인 4GB로 키우고 Grafana의 한도를 512Mi로 올렸다. 아래 그림은 키우기 전의 값이다.
 
 ![ops 노드의 도구별 메모리와 한도](../../docs/transition/2026-12-23/figures/day4-ops-memory.png)
 

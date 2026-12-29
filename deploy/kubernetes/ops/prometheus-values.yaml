@@ -32,13 +32,10 @@ grafana:
   nodeSelector: { meterengine/node: ops }
   tolerations:
     - { key: meterengine/node, value: ops, effect: NoSchedule }
-  # 쉬고 있을 때 281Mi를 쓴다. 256Mi에서는 뜬 뒤 2분쯤마다 메모리 부족으로 죽었다.
+  # 384Mi에서는 닷새 동안 메모리 부족으로 다섯 번 죽었다. 죽기 전까지 320Mi 넘게 쓴다.
   resources:
-    requests: { cpu: 50m, memory: 384Mi }
-    limits: { memory: 384Mi }
-  # 운영 도구 노드의 메모리 요청이 거의 차 있어 옛 파드와 새 파드가 함께 뜰 자리가 없다. 내리고 올린다.
-  deploymentStrategy:
-    type: Recreate
+    requests: { cpu: 50m, memory: 512Mi }
+    limits: { memory: 512Mi }
   grafana.ini:
     plugins:
       # 뜰 때마다 앱 플러그인을 인터넷에서 받아 설치하고 메모리를 20Mi쯤 더 쓴다. 쓰지 않는 것이라 끈다.

@@ -21,9 +21,13 @@ BEFORE_EVERY_EVENT=2000-01-01T00:00:00Z
 
 source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$DUAL_WRITE_SCRIPTS/stores.sh"
+source "$REPOSITORY/deploy/kubernetes/scripts/argocd-sync.sh"
+# 재는 동안 helm으로 바꾼 값을 Argo CD가 되돌리지 않게 한다. 끝나면 다시 켜서 Git의 내용으로 돌아간다.
+pause_automatic_sync
+DEPLOYED_IMAGE_TAG="$(deployed_image_tag)"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work"; resume_automatic_sync' EXIT
 
 turn_dual_write_on() {
   if [ "$(postgres 'SELECT stage FROM event_store_transition')" != "$DUAL_WRITE" ]; then
@@ -33,11 +37,11 @@ turn_dual_write_on() {
 }
 
 create_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set backfill.enabled=true >/dev/null
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" --set backfill.enabled=true >/dev/null
 }
 
 remove_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values >/dev/null
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" >/dev/null
 }
 
 job_conditions() {

@@ -20,6 +20,10 @@ BOUNDARY_SECONDS=10
 
 source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$(dirname "$0")/stores.sh"
+source "$REPOSITORY/deploy/kubernetes/scripts/argocd-sync.sh"
+# 재는 동안 helm으로 바꾼 값을 Argo CD가 되돌리지 않게 한다. 끝나면 다시 켜서 Git의 내용으로 돌아간다.
+pause_automatic_sync
+trap resume_automatic_sync EXIT
 
 wait_for_rollout() {
   for role in api ingest consumer; do

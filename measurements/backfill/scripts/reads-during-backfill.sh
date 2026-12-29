@@ -21,14 +21,19 @@ READ_REPEATS=6
 
 source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$REPOSITORY/measurements/dual-write/scripts/stores.sh"
+source "$REPOSITORY/deploy/kubernetes/scripts/argocd-sync.sh"
+# 재는 동안 helm으로 바꾼 값을 Argo CD가 되돌리지 않게 한다. 끝나면 다시 켜서 Git의 내용으로 돌아간다.
+pause_automatic_sync
+DEPLOYED_IMAGE_TAG="$(deployed_image_tag)"
+trap resume_automatic_sync EXIT
 
 remove_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values >/dev/null
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" >/dev/null
   kubectl -n "$NAMESPACE" wait --for=delete pod -l "$JOB_PODS" --timeout="$POD_TIMEOUT" >/dev/null
 }
 
 create_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values \
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" \
     --set backfill.enabled=true --set backfill.batchSize="$BATCH_SIZE" --set backfill.pause="$PAUSE" >/dev/null
 }
 

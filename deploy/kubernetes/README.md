@@ -88,6 +88,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
 | `scripts/build-image.sh` | 주어진 커밋으로 이미지를 만들어 노드에 싣는다 |
+| `scripts/argocd-sync.sh` | Argo CD의 자동 맞춤을 잠깐 멈추고 다시 켜는 함수. 측정 스크립트가 불러 쓴다 |
 | `scripts/down.sh` | 클러스터를 지운다 |
 
 ## 사전 준비
@@ -169,7 +170,8 @@ deploy/kubernetes/scripts/build-image.sh <커밋>
 - 되돌릴 때는 배포 구성 저장소의 커밋을 되돌려(`git revert`) push한다.
 - 클러스터를 직접 바꾸면 Argo CD가 Git의 내용으로 되돌린다(`selfHeal`). `kubectl scale`로 api를 3대로 늘렸더니 몇 초 뒤 2대로 돌아왔다. 대수를 바꾸려면 배포 구성 저장소의 값을 바꾼다.
 - 넘겨받을 때 파드는 다시 뜨지 않았다. 배포 구성 저장소의 값으로 만든 결과가 그때 클러스터에 떠 있던 것과 같았다.
-- `measurements/`의 스크립트 가운데 `helm upgrade`로 값을 잠깐 바꾸는 넷(`backfill-under-load.sh`, `reads-during-backfill.sh`, `switch-under-load.sh`, `rollout-under-load.sh`)은 Argo CD에 맡기기 전에 쓴 것이다. 지금 그대로 돌리면 바꾼 값을 Argo CD가 되돌린다. 아직 고치지 않았다.
+- `measurements/`의 스크립트 가운데 `helm upgrade`로 값을 잠깐 바꾸는 넷(`backfill-under-load.sh`, `reads-during-backfill.sh`, `switch-under-load.sh`, `rollout-under-load.sh`)은 재는 동안 Argo CD의 자동 맞춤을 멈추고 끝나면 다시 켠다(`scripts/argocd-sync.sh`). 판은 지금 떠 있는 것을 그대로 쓴다.
+- Argo CD가 되돌리는 것은 Git의 정의에 있는 값이다. 정의에 없는 값을 누가 더하면(예: 파드 템플릿에 주석을 하나 붙인다) 알아채지 못하고 그대로 둔다. `rollout-under-load.sh`가 붙인 주석이 다시 켠 뒤에도 남는 것을 보고, 스크립트가 끝날 때 걷어 내게 했다.
 
 ## 이미 쌓인 이벤트를 ClickHouse로 옮기기
 

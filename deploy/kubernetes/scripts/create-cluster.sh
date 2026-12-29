@@ -9,7 +9,7 @@ NODE_GROUPS=(
   "db 1 4096"
   "kafka 3 2048"
   "clickhouse 1 4096"
-  "ops 1 3072"
+  "ops 1 4096"
 )
 # 아무 파드나 받는 역할. 나머지 노드는 taint로 막아 제 역할의 파드만 받는다.
 OPEN_ROLE=app

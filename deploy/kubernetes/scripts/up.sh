@@ -9,6 +9,7 @@ METRICS_SERVER_CHART_VERSION=3.14.0
 ARGOCD_CHART_VERSION=10.20.13
 PROMETHEUS_STACK_CHART_VERSION=96.9.4
 CLICKHOUSE_OPERATOR_CHART_VERSION=0.28.0
+REDIS_OPERATOR_CHART_VERSION=0.28.1
 CLICKHOUSE_POD=chi-meterengine-events-0-0-0
 WAIT=300s
 
@@ -21,6 +22,10 @@ kubectl apply -f "$KUBERNETES_HOME/infra/namespace.yaml"
 helm upgrade --install clickhouse-operator altinity-clickhouse-operator --repo https://helm.altinity.com \
   --version "$CLICKHOUSE_OPERATOR_CHART_VERSION" -n clickhouse-operator --create-namespace \
   -f "$KUBERNETES_HOME/ops/clickhouse-operator-values.yaml" --wait --timeout "$WAIT"
+# infra의 Redis도 이 운영 도구가 넣는 CRD가 있어야 적용된다
+helm upgrade --install redis-operator redis-operator --repo https://ot-container-kit.github.io/helm-charts \
+  --version "$REDIS_OPERATOR_CHART_VERSION" -n redis-operator --create-namespace \
+  -f "$KUBERNETES_HOME/ops/redis-operator-values.yaml" --wait --timeout "$WAIT"
 kubectl apply -f "$KUBERNETES_HOME/infra/"
 kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout="$WAIT"
 kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout="$WAIT"

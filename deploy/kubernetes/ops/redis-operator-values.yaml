@@ -1,0 +1,19 @@
+# Redis 정의를 보고 Redis의 StatefulSet, Service, 볼륨을 만들어 주는 운영 도구다(OT-CONTAINER-KIT redis-operator).
+# 운영 도구 노드에만 뜬다.
+nodeSelector:
+  meterengine/node: ops
+tolerations:
+  - { key: meterengine/node, value: ops, effect: NoSchedule }
+redisOperator:
+  # 저장소를 두는 네임스페이스만 본다
+  watchNamespace: meterengine
+  # 기본값 Always는 파드가 다시 뜰 때마다 인터넷에서 이미지를 확인한다. 판을 고정했으므로 있는 것을 쓴다.
+  imagePullPolicy: IfNotPresent
+# 기본값은 CPU 500m, 메모리 500Mi다. Redis 한 대만 보므로 다른 운영 도구와 같은 크기로 줄인다.
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 128Mi }
+# Redis의 설정 파일을 준비 컨테이너가 만들고 Redis를 그 파일로 띄운다. 이 기능 없이는 운영 도구의 Redis 이미지에 든
+# 시작 스크립트가 설정을 만들기 때문에, 공식 이미지에서는 디스크 기록(appendonly)이 꺼진 채 뜬다.
+featureGates:
+  GenerateConfigInInitContainer: true

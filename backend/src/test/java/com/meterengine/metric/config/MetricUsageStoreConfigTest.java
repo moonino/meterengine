@@ -18,7 +18,7 @@ import com.meterengine.metric.repository.BillableMetricUsageRepository;
 import com.meterengine.metric.repository.BoundedShadowReadWorkers;
 import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
-import com.meterengine.metric.repository.ShadowedMetricUsageStore;
+import com.meterengine.metric.repository.ReadCutoverMetricUsageStore;
 import com.meterengine.metric.service.BillableMetricUsageService;
 import com.meterengine.metric.service.UsageByStore;
 import com.meterengine.metric.service.UsageReconciliation;
@@ -44,8 +44,12 @@ class MetricUsageStoreConfigTest {
   private static final OffsetDateTime END = OffsetDateTime.parse("2027-01-01T00:00Z");
   private static final OffsetDateTime RECEIVED_BEFORE = OffsetDateTime.parse("2026-12-24T03:00Z");
   private static final List<UUID> EVERY_CUSTOMER = null;
-  private static final EventStoreTransition SHADOWING_READS = new FixedTransition(true, true);
-  private static final EventStoreTransition NOT_SHADOWING_READS = new FixedTransition(true, false);
+  private static final EventStoreTransition SHADOWING_READS =
+      new FixedTransition(true, true, false);
+  private static final EventStoreTransition NOT_SHADOWING_READS =
+      new FixedTransition(true, false, false);
+  private static final EventStoreTransition READING_FROM_CLICKHOUSE =
+      new FixedTransition(true, true, true);
 
   private static final YearMonth MONTH = YearMonth.of(2026, 12);
   private static final long COMPARED_WITHIN_MILLISECONDS = 2_000;
@@ -62,12 +66,52 @@ class MetricUsageStoreConfigTest {
       mock(BillableMetricUsageService.class);
 
   @Test
-  void 주입되는_사용량_저장소는_그림자_조회를_하는_저장소다() {
+  void 주입되는_사용량_저장소는_전환_단계에_따라_읽는_곳을_고르는_저장소다() {
     contextWith(NOT_SHADOWING_READS)
         .run(
             context ->
                 assertThat(context.getBean(MetricUsageStore.class))
-                    .isInstanceOf(ShadowedMetricUsageStore.class));
+                    .isInstanceOf(ReadCutoverMetricUsageStore.class));
+  }
+
+  @Test
+  void 읽기_전환_단계면_요청을_받은_스레드가_ClickHouse에_묻는다() {
+    AtomicReference<Thread> askingClickHouse = new AtomicReference<>();
+    when(clickHouseGateway.query(any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              askingClickHouse.set(Thread.currentThread());
+              return List.of();
+            });
+
+    contextWith(READING_FROM_CLICKHOUSE)
+        .run(
+            context -> {
+              aggregateWith(context.getBean(MetricUsageStore.class));
+
+              assertThat(askingClickHouse.get()).isSameAs(Thread.currentThread());
+            });
+  }
+
+  @Test
+  void 읽기_전환_단계면_PostgreSQL에는_일꾼이_뒤에서_묻는다() {
+    AtomicReference<Thread> askingPostgres = new AtomicReference<>();
+    when(billableMetricUsageRepository.aggregate(any(), any(), any(), any(), any()))
+        .thenAnswer(
+            invocation -> {
+              askingPostgres.set(Thread.currentThread());
+              throw new IllegalStateException("누가 묻는지만 본다");
+            });
+
+    contextWith(READING_FROM_CLICKHOUSE)
+        .run(
+            context -> {
+              aggregateWith(context.getBean(MetricUsageStore.class));
+
+              verify(billableMetricUsageRepository, timeout(COMPARED_WITHIN_MILLISECONDS))
+                  .aggregate(any(), any(), any(), any(), any());
+              assertThat(askingPostgres.get()).isNotSameAs(Thread.currentThread());
+            });
   }
 
   @Test
@@ -214,7 +258,8 @@ class MetricUsageStoreConfigTest {
         .withBean(MeterRegistry.class, SimpleMeterRegistry::new);
   }
 
-  private record FixedTransition(boolean writesToClickHouse, boolean shadowsReads)
+  private record FixedTransition(
+      boolean writesToClickHouse, boolean shadowsReads, boolean readsFromClickHouse)
       implements EventStoreTransition {}
 
   // 컨텍스트가 닫히며 일꾼을 깨우는 인터럽트는 시험이 보는 것이 아니다.

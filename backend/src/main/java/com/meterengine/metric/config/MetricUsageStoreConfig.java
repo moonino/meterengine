@@ -7,6 +7,7 @@ import com.meterengine.metric.repository.BillableMetricUsageRepository;
 import com.meterengine.metric.repository.BoundedShadowReadWorkers;
 import com.meterengine.metric.repository.ClickHouseMetricUsageStore;
 import com.meterengine.metric.repository.MetricUsageStore;
+import com.meterengine.metric.repository.ReadCutoverMetricUsageStore;
 import com.meterengine.metric.repository.ShadowReadRecorder;
 import com.meterengine.metric.repository.ShadowReadWorkers;
 import com.meterengine.metric.repository.ShadowedMetricUsageStore;
@@ -24,9 +25,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class MetricUsageStoreConfig {
 
   // MetricUsageStore를 받는 곳은 이 저장소를 받는다. PostgreSQL 구현(BillableMetricUsageRepository)도 빈이라 우선순위를 준다.
+  // 읽는 곳을 옮기기 전에는 PostgreSQL로 응답하고 ClickHouse와 견준다. 옮긴 뒤에는 둘을 맞바꾼다.
   @Bean
   @Primary
-  MetricUsageStore shadowedMetricUsageStore(
+  MetricUsageStore readCutoverMetricUsageStore(
       BillableMetricUsageRepository billableMetricUsageRepository,
       ClickHouseGateway clickHouseGateway,
       JsonMapper jsonMapper,
@@ -34,13 +36,25 @@ public class MetricUsageStoreConfig {
       MeterRegistry meterRegistry,
       ShadowReadWorkers shadowReadWorkers,
       Clock clock) {
-    return new ShadowedMetricUsageStore(
-        billableMetricUsageRepository,
-        new ClickHouseMetricUsageStore(clickHouseGateway, jsonMapper),
-        eventStoreTransition::shadowsReads,
-        new ShadowReadRecorder(meterRegistry),
-        shadowReadWorkers,
-        clock);
+    MetricUsageStore clickHouseMetricUsageStore =
+        new ClickHouseMetricUsageStore(clickHouseGateway, jsonMapper);
+    ShadowReadRecorder shadowReadRecorder = new ShadowReadRecorder(meterRegistry);
+    return new ReadCutoverMetricUsageStore(
+        new ShadowedMetricUsageStore(
+            billableMetricUsageRepository,
+            clickHouseMetricUsageStore,
+            eventStoreTransition::shadowsReads,
+            shadowReadRecorder,
+            shadowReadWorkers,
+            clock),
+        new ShadowedMetricUsageStore(
+            clickHouseMetricUsageStore,
+            billableMetricUsageRepository,
+            eventStoreTransition::shadowsReads,
+            shadowReadRecorder,
+            shadowReadWorkers,
+            clock),
+        eventStoreTransition::readsFromClickHouse);
   }
 
   // 컨텍스트가 닫힐 때 Spring이 close를 불러 일꾼의 스레드를 거둔다.

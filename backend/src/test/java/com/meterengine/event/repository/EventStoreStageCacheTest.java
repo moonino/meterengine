@@ -82,4 +82,18 @@ class EventStoreStageCacheTest {
 
     assertThat(eventStoreStageCache.shadowsReads()).isTrue();
   }
+
+  @Test
+  void 그림자_조회_단계에서는_ClickHouse에서_읽지_않는다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.SHADOW_READ);
+
+    assertThat(eventStoreStageCache.readsFromClickHouse()).isFalse();
+  }
+
+  @Test
+  void 읽기_전환_단계에서는_ClickHouse에서_읽는다고_답한다() {
+    when(eventStoreStageRepository.find()).thenReturn(EventStoreStage.READ_CUTOVER);
+
+    assertThat(eventStoreStageCache.readsFromClickHouse()).isTrue();
+  }
 }

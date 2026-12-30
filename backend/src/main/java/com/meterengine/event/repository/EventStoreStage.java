@@ -6,7 +6,8 @@ import java.util.Arrays;
 public enum EventStoreStage {
   BEFORE_TRANSITION(0),
   DUAL_WRITE(1),
-  SHADOW_READ(2);
+  SHADOW_READ(2),
+  READ_CUTOVER(3);
 
   private final int number;
 
@@ -31,6 +32,10 @@ public enum EventStoreStage {
   }
 
   public boolean shadowsReads() {
-    return this == SHADOW_READ;
+    return this == SHADOW_READ || this == READ_CUTOVER;
+  }
+
+  public boolean readsFromClickHouse() {
+    return this == READ_CUTOVER;
   }
 }

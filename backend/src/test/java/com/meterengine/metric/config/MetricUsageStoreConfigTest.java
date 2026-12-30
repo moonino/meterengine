@@ -2,6 +2,7 @@ package com.meterengine.metric.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -240,6 +241,58 @@ class MetricUsageStoreConfigTest {
             context ->
                 assertThat(context.getBean(UsageByStore.class))
                     .isEqualTo(new UsageByStore(readingPostgres, readingClickHouse)));
+  }
+
+  @Test
+  void 읽는_곳을_되돌리면_밀려_있던_견주기는_PostgreSQL에_묻지_않는다() {
+    AtomicReference<EventStoreTransition> transition =
+        new AtomicReference<>(READING_FROM_CLICKHOUSE);
+    CountDownLatch rolledBack = new CountDownLatch(1);
+
+    contextWith(transitionReadFrom(transition))
+        .run(
+            context -> {
+              BoundedShadowReadWorkers workers = context.getBean(BoundedShadowReadWorkers.class);
+              workers.submit(() -> awaitQuietly(rolledBack));
+              workers.submit(() -> awaitQuietly(rolledBack));
+              aggregateWith(context.getBean(MetricUsageStore.class));
+
+              transition.set(SHADOWING_READS);
+              rolledBack.countDown();
+
+              await()
+                  .untilAsserted(
+                      () ->
+                          assertThat(
+                                  context
+                                      .getBean(MeterRegistry.class)
+                                      .get("meterengine.metric.usage.shadow.read")
+                                      .tag("result", "abandoned")
+                                      .counter()
+                                      .count())
+                              .isEqualTo(1));
+              verifyNoInteractions(billableMetricUsageRepository);
+            });
+  }
+
+  private static EventStoreTransition transitionReadFrom(
+      AtomicReference<EventStoreTransition> transition) {
+    return new EventStoreTransition() {
+      @Override
+      public boolean writesToClickHouse() {
+        return transition.get().writesToClickHouse();
+      }
+
+      @Override
+      public boolean shadowsReads() {
+        return transition.get().shadowsReads();
+      }
+
+      @Override
+      public boolean readsFromClickHouse() {
+        return transition.get().readsFromClickHouse();
+      }
+    };
   }
 
   private ApplicationContextRunner contextWith(EventStoreTransition eventStoreTransition) {

@@ -1,6 +1,6 @@
 # 그림자 조회의 결과 건수를 읽는 함수. env.sh와 dual-write의 stores.sh를 먼저 읽어야 한다.
 SHADOW_READ_METRIC=meterengine_metric_usage_shadow_read_total
-SHADOW_READ_RESULTS="same settled different failed uncomputable skipped"
+SHADOW_READ_RESULTS="same settled different failed uncomputable skipped abandoned"
 # 서버가 처음 달랐던 것을 다시 견주기까지 두는 시간(기본 2초)과 다시 묻는 시간을 더한 것보다 길어야 한다.
 COMPARISON_QUIET_SECONDS=5
 

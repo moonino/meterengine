@@ -106,7 +106,7 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
     } catch (UncomputableUsageException uncomputable) {
       shadowReadRecorder.recordUncomputable(metric, uncomputable);
     } catch (RuntimeException comparisonFailure) {
-      // 견주는 저장소는 아직 응답의 근거가 아니다. 조회나 견주기가 실패하면 세어 두고 일꾼은 다음 일을 한다.
+      // 견주는 저장소는 응답의 근거가 아니다. 조회나 견주기가 실패하면 세어 두고 일꾼은 다음 일을 한다.
       shadowReadRecorder.recordFailure(metric, comparisonFailure);
     }
   }

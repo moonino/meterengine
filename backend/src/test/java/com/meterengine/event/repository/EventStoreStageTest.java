@@ -47,9 +47,28 @@ class EventStoreStageTest {
   }
 
   @Test
-  void 그림자_조회_단계에서만_그림자_조회를_한다() {
+  void 그림자_조회와_읽기_전환_단계에서_그림자_조회를_한다() {
     assertThat(EventStoreStage.BEFORE_TRANSITION.shadowsReads()).isFalse();
     assertThat(EventStoreStage.DUAL_WRITE.shadowsReads()).isFalse();
     assertThat(EventStoreStage.SHADOW_READ.shadowsReads()).isTrue();
+    assertThat(EventStoreStage.READ_CUTOVER.shadowsReads()).isTrue();
+  }
+
+  @Test
+  void 번호_3은_읽기_전환이다() {
+    assertThat(EventStoreStage.of(3)).isEqualTo(EventStoreStage.READ_CUTOVER);
+  }
+
+  @Test
+  void 읽기_전환에서도_ClickHouse에_쓴다() {
+    assertThat(EventStoreStage.READ_CUTOVER.writesToClickHouse()).isTrue();
+  }
+
+  @Test
+  void 읽기_전환_단계에서만_ClickHouse에서_읽는다() {
+    assertThat(EventStoreStage.BEFORE_TRANSITION.readsFromClickHouse()).isFalse();
+    assertThat(EventStoreStage.DUAL_WRITE.readsFromClickHouse()).isFalse();
+    assertThat(EventStoreStage.SHADOW_READ.readsFromClickHouse()).isFalse();
+    assertThat(EventStoreStage.READ_CUTOVER.readsFromClickHouse()).isTrue();
   }
 }

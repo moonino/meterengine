@@ -42,5 +42,10 @@ public class EventStoreStageCache implements EventStoreTransition {
     return current().shadowsReads();
   }
 
+  @Override
+  public boolean readsFromClickHouse() {
+    return current().readsFromClickHouse();
+  }
+
   private record Reading(EventStoreStage stage, Instant readAt) {}
 }

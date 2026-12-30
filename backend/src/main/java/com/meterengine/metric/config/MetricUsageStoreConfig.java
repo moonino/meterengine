@@ -50,7 +50,7 @@ public class MetricUsageStoreConfig {
         new ShadowedMetricUsageStore(
             clickHouseMetricUsageStore,
             billableMetricUsageRepository,
-            eventStoreTransition::shadowsReads,
+            () -> eventStoreTransition.shadowsReads() && eventStoreTransition.readsFromClickHouse(),
             shadowReadRecorder,
             shadowReadWorkers,
             clock),

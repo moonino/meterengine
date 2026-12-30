@@ -61,7 +61,7 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
   }
 
   private void compareWithShadow(AggregatedQuantities primaryQuantities, UsageQuestion question) {
-    recordingFailures(
+    compareIfStillOn(
         question.metric(),
         () -> {
           List<UsageDifference> differences =
@@ -86,7 +86,7 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
   }
 
   private void recheck(UsageQuestion settledQuestion) {
-    recordingFailures(
+    compareIfStillOn(
         settledQuestion.metric(),
         () -> {
           List<UsageDifference> differences =
@@ -100,8 +100,13 @@ public class ShadowedMetricUsageStore implements MetricUsageStore {
         });
   }
 
-  private void recordingFailures(BillableMetric metric, Runnable comparison) {
+  // 줄에서 기다리는 사이 읽는 곳을 되돌렸으면 견주지 않는다. 밀린 견주기가 다시 응답을 맡은 저장소를 누르지 않게 한다.
+  private void compareIfStillOn(BillableMetric metric, Runnable comparison) {
     try {
+      if (!shadowReadSwitch.isOn()) {
+        shadowReadRecorder.recordAbandoned();
+        return;
+      }
       comparison.run();
     } catch (UncomputableUsageException uncomputable) {
       shadowReadRecorder.recordUncomputable(metric, uncomputable);

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class ShadowedMetricUsageStoreTest {
@@ -235,6 +236,33 @@ class ShadowedMetricUsageStoreTest {
     assertThat(answer).isSameAs(THIRTY);
     verify(recorder).recordSkipped();
     verifyNoInteractions(shadow);
+  }
+
+  @Test
+  void 일꾼이_시작하기_전에_그림자_조회가_꺼지면_묻지_않고_버림으로_기록한다() {
+    AtomicBoolean shadowing = new AtomicBoolean(true);
+    storeWith(shadowing::get, workers).aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS);
+
+    shadowing.set(false);
+    workers.work();
+
+    verify(recorder).recordAbandoned();
+    verifyNoInteractions(shadow);
+  }
+
+  @Test
+  void 다시_견주기_전에_그림자_조회가_꺼지면_두_저장소에_다시_묻지_않는다() {
+    AtomicBoolean shadowing = new AtomicBoolean(true);
+    when(primary.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY);
+    when(shadow.aggregate(metric, START, END, RECEIVED_BEFORE, CUSTOMERS)).thenReturn(THIRTY_ONE);
+    aggregateWith(shadowing::get);
+
+    shadowing.set(false);
+    workers.passRecheckDelay();
+
+    verify(recorder).recordAbandoned();
+    verify(primary, times(1)).aggregate(any(), any(), any(), any(), any());
+    verify(shadow, times(1)).aggregate(any(), any(), any(), any(), any());
   }
 
   // 응답을 받은 뒤 일꾼이 처음 견주기까지 마친 때를 만든다.

@@ -393,10 +393,11 @@ unset SESSION
 - 단계 2에서는 사용량을 낼 때마다 같은 집계를 ClickHouse에서도 내어 견준다(`ShadowedMetricUsageStore`). 응답은 PostgreSQL의 값이고, ClickHouse 쪽이 느리거나 실패해도 값과 응답 시간은 달라지지 않는다.
   - 견주기는 응답 뒤에 일꾼 스레드가 한다(`BoundedShadowReadWorkers`). 서버마다 일꾼은 `METRIC_SHADOW_READ_WORKERS`(기본 2)개이고, 일꾼이 다 바쁘면 `METRIC_SHADOW_READ_WAITING_CAPACITY`(기본 200)건까지 줄을 세운다. 줄이 차면 그 조회는 견주지 않는다.
   - 처음 견줘 다르면 바로 다름으로 치지 않는다. 두 저장소에 묻는 때가 달라 그사이 저장된 이벤트만으로도 다를 수 있다. `METRIC_SHADOW_READ_RECHECK_DELAY`(기본 2초) 뒤에 두 저장소에 다시 묻되, 다름을 본 시각 전에 받은 이벤트만 집계하게 한다. 그때도 다르면 다름이다. 컨슈머가 그 시간보다 오래 밀려 있으면 저장이 덜 된 것도 다름으로 남는다.
-  - 결과는 지표 `meterengine.metric.usage.shadow.read`에 `result` 태그로 쌓인다. `same` 같음, `different` 다른 줄이 있음(경고 로그에 앞의 10줄), `failed` ClickHouse 조회나 견주기가 실패함, `uncomputable` 범위를 넘는 숫자가 있거나 백분위의 소수가 48자리를 넘어 ClickHouse 구현이 계산하지 않음, `skipped` 일꾼의 줄이 차서 견주지 않음, `settled` 처음에는 달랐지만 다시 견주니 같음. 집계 함수 열 가지는 모두 계산한다.
+  - 결과는 지표 `meterengine.metric.usage.shadow.read`에 `result` 태그로 쌓인다. `same` 같음, `different` 다른 줄이 있음(경고 로그에 앞의 10줄), `failed` ClickHouse 조회나 견주기가 실패함, `uncomputable` 범위를 넘는 숫자가 있거나 백분위의 소수가 48자리를 넘어 ClickHouse 구현이 계산하지 않음, `skipped` 일꾼의 줄이 차서 견주지 않음, `settled` 처음에는 달랐지만 다시 견주니 같음, `abandoned` 줄에서 기다리는 사이 단계가 바뀌어 견주지 않고 버림. 집계 함수 열 가지는 모두 계산한다.
   - 읽는 곳을 옮기려면 `different`, `failed`, `uncomputable`, `skipped`가 늘지 않는 구간이 있어야 한다.
   - 단계 2를 아는 서버가 모두 올라간 뒤에 값을 2로 바꾼다. 모르는 단계를 읽은 서버는 던진다.
 - 단계 3에서는 사용량을 ClickHouse의 값으로 응답한다(`ReadCutoverMetricUsageStore`). 응답하는 쪽과 견주는 쪽만 맞바뀌고, 견주기는 단계 2와 같은 코드가 한다. 응답 뒤에 일꾼이 PostgreSQL에 물어 견주고 같은 지표에 쌓는다.
+  - 단계 3에서는 견주기가 PostgreSQL에 밀릴 수 있다. ClickHouse의 응답이 빨라 조회가 PostgreSQL이 견줄 수 있는 것보다 빨리 온다. 단계 2로 되돌리면 줄에서 기다리던 것은 버린다(`abandoned`). 밀린 견주기가 다시 응답을 맡은 PostgreSQL을 누르지 않게 하려는 것이다.
   - 조회마다 단계를 다시 묻는다. 값을 2로 내리면 서버가 다시 읽는 5초 안에 PostgreSQL의 값으로 응답하는 쪽으로 돌아간다.
   - ClickHouse 구현이 계산하지 않는 조회(`uncomputable`의 경우)는 단계 3에서 오류로 응답한다. PostgreSQL의 값으로 대신 응답하지 않는다.
   - 단계 3을 아는 서버가 모두 올라간 뒤에 값을 3으로 바꾼다.

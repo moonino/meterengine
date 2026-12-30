@@ -81,6 +81,14 @@ class ShadowReadRecorderTest {
   }
 
   @Test
+  void 읽는_곳이_바뀌어_버린_견주기는_건너뜀과_따로_센다() {
+    recorder.recordAbandoned();
+
+    assertThat(countOf(ShadowReadRecorder.ABANDONED)).isEqualTo(1);
+    assertThat(countOf(ShadowReadRecorder.SKIPPED)).isZero();
+  }
+
+  @Test
   void 다르다는_로그에_과금_미터의_코드와_도입사를_남긴다(CapturedOutput output) {
     recorder.recordComparison(metric, List.of(DIFFERENCE));
 

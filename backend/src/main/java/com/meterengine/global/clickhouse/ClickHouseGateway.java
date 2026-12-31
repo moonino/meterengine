@@ -7,6 +7,7 @@ import com.clickhouse.client.api.query.GenericRecord;
 import com.clickhouse.data.ClickHouseFormat;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -122,6 +123,11 @@ public class ClickHouseGateway implements AutoCloseable {
       @Override
       public long integer(String column) {
         return genericRecord.getLong(column);
+      }
+
+      @Override
+      public Instant instant(String column) {
+        return genericRecord.getInstant(column);
       }
     };
   }

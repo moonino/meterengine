@@ -4,6 +4,7 @@ import com.meterengine.customer.api.CustomerDirectory;
 import com.meterengine.event.api.EventPresence;
 import com.meterengine.event.dto.Event;
 import com.meterengine.event.dto.ListEventsResponse;
+import com.meterengine.event.repository.EventReadStore;
 import com.meterengine.event.repository.EventRepository;
 import com.meterengine.global.error.ErrorCode;
 import com.meterengine.global.error.NotFoundException;
@@ -27,12 +28,17 @@ public class EventQueryService implements EventPresence {
   private static final long MAX_EXPORT_PROPERTIES_BYTES = 32L * 1024 * 1024;
 
   private final EventRepository eventRepository;
+  private final EventReadStore eventReadStore;
   private final CustomerDirectory customerDirectory;
   private final JsonMapper jsonMapper;
 
   EventQueryService(
-      EventRepository eventRepository, CustomerDirectory customerDirectory, JsonMapper jsonMapper) {
+      EventRepository eventRepository,
+      EventReadStore eventReadStore,
+      CustomerDirectory customerDirectory,
+      JsonMapper jsonMapper) {
     this.eventRepository = eventRepository;
+    this.eventReadStore = eventReadStore;
     this.customerDirectory = customerDirectory;
     this.jsonMapper = jsonMapper;
   }
@@ -61,9 +67,9 @@ public class EventQueryService implements EventPresence {
   public ListEventsResponse list(
       UUID organizationId, UUID customerId, EventSearch search, String type, int page, int size) {
     validate(organizationId, customerId, search);
-    long total = eventRepository.count(organizationId, customerId, type, search);
+    long total = eventReadStore.count(organizationId, customerId, type, search);
     List<Event> events =
-        eventRepository.findPage(organizationId, customerId, type, search, page, size);
+        eventReadStore.findPage(organizationId, customerId, type, search, page, size);
 
     return new ListEventsResponse(
         search.month(),
@@ -83,18 +89,27 @@ public class EventQueryService implements EventPresence {
       String type,
       boolean includeProperties) {
     validate(organizationId, customerId, search);
-    if (eventRepository.count(organizationId, customerId, type, search) > MAX_EXPORT_ROWS) {
-      throw EventSearch.invalid("export", "10,000행 이하가 되도록 조건을 좁히세요.");
-    }
+    requireExportable(eventReadStore.count(organizationId, customerId, type, search));
     if (includeProperties
-        && eventRepository.sumPropertiesBytes(organizationId, customerId, type, search)
+        && eventReadStore.sumPropertiesBytes(organizationId, customerId, type, search)
             > MAX_EXPORT_PROPERTIES_BYTES) {
       throw EventSearch.invalid("export", "원본 속성이 32MB 이하가 되도록 검색 범위를 좁혀 주세요");
     }
-    return includeProperties
-        ? eventRepository.findPage(organizationId, customerId, type, search, 0, MAX_EXPORT_ROWS)
-        : eventRepository.findPageWithoutProperties(
-            organizationId, customerId, type, search, 0, MAX_EXPORT_ROWS);
+    // ClickHouse에는 스냅샷이 없어 센 뒤에 이벤트가 늘 수 있다. 한 행을 더 읽어 잘린 파일이 나가지 않게 한다.
+    int rowLimit = MAX_EXPORT_ROWS + 1;
+    List<Event> events =
+        includeProperties
+            ? eventReadStore.findPage(organizationId, customerId, type, search, 0, rowLimit)
+            : eventReadStore.findPageWithoutProperties(
+                organizationId, customerId, type, search, 0, rowLimit);
+    requireExportable(events.size());
+    return events;
+  }
+
+  private static void requireExportable(long rows) {
+    if (rows > MAX_EXPORT_ROWS) {
+      throw EventSearch.invalid("export", "10,000행 이하가 되도록 조건을 좁히세요.");
+    }
   }
 
   @Transactional(readOnly = true)
@@ -103,18 +118,18 @@ public class EventQueryService implements EventPresence {
       throw new NotFoundException(ErrorCode.CUSTOMER_NOT_FOUND);
     }
     validateProperties(search.properties());
-    return eventRepository.findTypes(organizationId, customerId, search);
+    return eventReadStore.findTypes(organizationId, customerId, search);
   }
 
   @Transactional(readOnly = true)
   public List<String> months(UUID organizationId) {
-    return eventRepository.findMonths(organizationId);
+    return eventReadStore.findMonths(organizationId);
   }
 
   @Transactional(readOnly = true)
   public ListEventsResponse.EventResponse find(UUID organizationId, String transactionId) {
     return toEventResponse(
-        eventRepository
+        eventReadStore
             .find(organizationId, transactionId)
             .orElseThrow(() -> new NotFoundException(ErrorCode.EVENT_NOT_FOUND)));
   }

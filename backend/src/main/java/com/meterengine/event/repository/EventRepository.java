@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public class EventRepository implements EventStore, ReceivedEventCounts {
+public class EventRepository implements EventStore, EventReadStore, ReceivedEventCounts {
 
   // 월 조회(month)가 네 자리 연도까지만 받아 그 밖의 달은 열 수 없다.
   public static final String OPENABLE_MONTH_CONDITION =
@@ -196,12 +196,13 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
         parameters.toArray());
   }
 
+  @Override
   public List<Event> findPage(
       UUID organizationId, UUID customerId, String type, EventSearch search, int page, int size) {
     return queryPage("e.properties::text", organizationId, customerId, type, search, page, size);
   }
 
-  // 원본 속성을 싣지 않는 내보내기는 큰 JSON을 메모리에 올리지 않도록 그 열을 읽지 않는다.
+  @Override
   public List<Event> findPageWithoutProperties(
       UUID organizationId, UUID customerId, String type, EventSearch search, int page, int size) {
     return queryPage("NULL", organizationId, customerId, type, search, page, size);
@@ -252,6 +253,7 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
         parameters.toArray());
   }
 
+  @Override
   public long sumPropertiesBytes(
       UUID organizationId, UUID customerId, String type, EventSearch search) {
     List<Object> parameters = new ArrayList<>();
@@ -265,6 +267,7 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
     return total == null ? 0 : total;
   }
 
+  @Override
   public long count(UUID organizationId, UUID customerId, String type, EventSearch search) {
     List<Object> parameters = new ArrayList<>();
     String where = buildSearchWhere(organizationId, customerId, type, search, parameters);
@@ -278,6 +281,7 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
     return total == null ? 0 : total;
   }
 
+  @Override
   public List<String> findTypes(UUID organizationId, UUID customerId, EventSearch search) {
     List<Object> parameters = new ArrayList<>();
     String where = buildSearchWhere(organizationId, customerId, null, search, parameters);
@@ -289,6 +293,7 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
         parameters.toArray());
   }
 
+  @Override
   public List<String> findMonths(UUID organizationId) {
     return jdbcTemplate.query(
         "SELECT DISTINCT to_char(occurred_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM') AS month FROM event WHERE organization_id = ? AND environment_scope_id = ?"
@@ -299,6 +304,7 @@ public class EventRepository implements EventStore, ReceivedEventCounts {
         BusinessEnvironmentContext.scopeId());
   }
 
+  @Override
   public java.util.Optional<Event> find(UUID organizationId, String transactionId) {
     return jdbcTemplate
         .query(

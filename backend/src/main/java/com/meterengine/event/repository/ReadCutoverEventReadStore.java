@@ -2,7 +2,10 @@ package com.meterengine.event.repository;
 
 import com.meterengine.event.dto.Event;
 import com.meterengine.event.service.EventSearch;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -53,6 +56,22 @@ public class ReadCutoverEventReadStore implements EventReadStore {
   @Override
   public List<String> findMonths(UUID organizationId) {
     return answeringStore().findMonths(organizationId);
+  }
+
+  @Override
+  public Map<LocalDate, Long> countByDate(
+      UUID organizationId, OffsetDateTime from, OffsetDateTime until) {
+    return answeringStore().countByDate(organizationId, from, until);
+  }
+
+  @Override
+  public boolean existsWithType(UUID organizationId, String type) {
+    return answeringStore().existsWithType(organizationId, type);
+  }
+
+  @Override
+  public boolean existsWithNumericProperty(UUID organizationId, String type, String property) {
+    return answeringStore().existsWithNumericProperty(organizationId, type, property);
   }
 
   @Override

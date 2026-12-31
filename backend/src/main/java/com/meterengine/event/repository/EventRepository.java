@@ -12,6 +12,7 @@ import com.meterengine.global.security.RequestIdentity;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ import org.springframework.stereotype.Repository;
 public class EventRepository implements EventStore, EventReadStore, ReceivedEventCounts {
 
   // 월 조회(month)가 네 자리 연도까지만 받아 그 밖의 달은 열 수 없다.
-  public static final String OPENABLE_MONTH_CONDITION =
+  private static final String OPENABLE_MONTH_CONDITION =
       " AND occurred_at < TIMESTAMPTZ '10000-01-01 00:00:00+09'";
 
   private final JdbcTemplate jdbcTemplate;
@@ -305,6 +306,28 @@ public class EventRepository implements EventStore, EventReadStore, ReceivedEven
   }
 
   @Override
+  public Map<LocalDate, Long> countByDate(
+      UUID organizationId, OffsetDateTime from, OffsetDateTime until) {
+    return jdbcTemplate
+        .query(
+            """
+            SELECT (occurred_at AT TIME ZONE 'Asia/Seoul')::date AS event_date, count(*) AS events
+            FROM event
+            WHERE organization_id = ? AND environment_scope_id = ?
+              AND occurred_at >= ? AND occurred_at < ?
+            GROUP BY event_date
+            """,
+            (rs, rowNum) ->
+                Map.entry(rs.getObject("event_date", LocalDate.class), rs.getLong("events")),
+            organizationId,
+            BusinessEnvironmentContext.scopeId(),
+            from,
+            until)
+        .stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  @Override
   public java.util.Optional<Event> find(UUID organizationId, String transactionId) {
     return jdbcTemplate
         .query(
@@ -371,6 +394,7 @@ public class EventRepository implements EventStore, EventReadStore, ReceivedEven
     return "asc".equals(order) ? "ASC" : "DESC";
   }
 
+  @Override
   public boolean existsWithType(UUID organizationId, String type) {
     return Boolean.TRUE.equals(
         jdbcTemplate.queryForObject(
@@ -381,6 +405,7 @@ public class EventRepository implements EventStore, EventReadStore, ReceivedEven
             type));
   }
 
+  @Override
   public boolean existsWithNumericProperty(UUID organizationId, String type, String property) {
     return Boolean.TRUE.equals(
         jdbcTemplate.queryForObject(

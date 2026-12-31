@@ -1,14 +1,16 @@
 package com.meterengine.event.service;
 
 import com.meterengine.customer.api.CustomerDirectory;
+import com.meterengine.event.api.EventCalendar;
 import com.meterengine.event.api.EventPresence;
 import com.meterengine.event.dto.Event;
 import com.meterengine.event.dto.ListEventsResponse;
 import com.meterengine.event.repository.EventReadStore;
-import com.meterengine.event.repository.EventRepository;
 import com.meterengine.global.error.ErrorCode;
 import com.meterengine.global.error.NotFoundException;
 import com.meterengine.global.validation.StorableJsonValidator;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
@@ -20,35 +22,30 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
-public class EventQueryService implements EventPresence {
+public class EventQueryService implements EventPresence, EventCalendar {
   private static final TypeReference<Map<String, Object>> PROPERTIES = new TypeReference<>() {};
   private static final int MAX_EXPORT_ROWS = 10000;
 
   // 원본 속성은 백엔드와 프론트 프록시가 응답 본문으로 여러 벌 들고 있어 합계를 묶는다.
   private static final long MAX_EXPORT_PROPERTIES_BYTES = 32L * 1024 * 1024;
 
-  private final EventRepository eventRepository;
   private final EventReadStore eventReadStore;
   private final CustomerDirectory customerDirectory;
   private final JsonMapper jsonMapper;
 
   EventQueryService(
-      EventRepository eventRepository,
-      EventReadStore eventReadStore,
-      CustomerDirectory customerDirectory,
-      JsonMapper jsonMapper) {
-    this.eventRepository = eventRepository;
+      EventReadStore eventReadStore, CustomerDirectory customerDirectory, JsonMapper jsonMapper) {
     this.eventReadStore = eventReadStore;
     this.customerDirectory = customerDirectory;
     this.jsonMapper = jsonMapper;
   }
 
   public boolean exists(UUID organizationId, String type, String property) {
-    return eventRepository.existsWithNumericProperty(organizationId, type, property);
+    return eventReadStore.existsWithNumericProperty(organizationId, type, property);
   }
 
   public boolean exists(UUID organizationId, String type) {
-    return eventRepository.existsWithType(organizationId, type);
+    return eventReadStore.existsWithType(organizationId, type);
   }
 
   @Transactional(readOnly = true)
@@ -121,9 +118,17 @@ public class EventQueryService implements EventPresence {
     return eventReadStore.findTypes(organizationId, customerId, search);
   }
 
+  @Override
   @Transactional(readOnly = true)
   public List<String> months(UUID organizationId) {
     return eventReadStore.findMonths(organizationId);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Map<LocalDate, Long> count(
+      UUID organizationId, OffsetDateTime from, OffsetDateTime until) {
+    return eventReadStore.countByDate(organizationId, from, until);
   }
 
   @Transactional(readOnly = true)

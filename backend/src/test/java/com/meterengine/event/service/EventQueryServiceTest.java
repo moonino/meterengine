@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 import com.meterengine.customer.api.CustomerDirectory;
 import com.meterengine.event.dto.Event;
 import com.meterengine.event.repository.EventReadStore;
-import com.meterengine.event.repository.EventRepository;
 import com.meterengine.global.error.InvalidRequestException;
 import java.time.YearMonth;
 import java.util.Collections;
@@ -28,10 +27,7 @@ class EventQueryServiceTest {
   private final EventReadStore eventReadStore = mock(EventReadStore.class);
   private final EventQueryService eventQueryService =
       new EventQueryService(
-          mock(EventRepository.class),
-          eventReadStore,
-          mock(CustomerDirectory.class),
-          JsonMapper.builder().build());
+          eventReadStore, mock(CustomerDirectory.class), JsonMapper.builder().build());
 
   @Test
   void 센_뒤에_이벤트가_늘어_상한을_넘으면_잘린_목록_대신_오류를_낸다() {

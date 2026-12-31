@@ -8,6 +8,7 @@ import com.meterengine.event.dto.EventIngestMessage;
 import com.meterengine.event.dto.EventMessageInsertion;
 import com.meterengine.event.service.EventSearch;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -321,6 +322,71 @@ abstract class EventReadStoreContractTest {
 
     assertThat(eventReadStore().findMonths(organizationId))
         .containsExactly("2026-11", "2026-10", "2026-01");
+  }
+
+  @Test
+  void 날짜마다_한국_시각으로_나눠_세고_이벤트가_없는_날은_빼놓는다() {
+    UUID customerId = customer("아크메");
+    store("before", customerId, "chat", "{}", "2026-11-30T23:59:59.999999+09:00");
+    store("first", customerId, "chat", "{}", "2026-12-01T00:00:00+09:00");
+    store("late-night", customerId, "chat", "{}", "2026-12-01T23:59:59+09:00");
+    store("utc", customerId, "chat", "{}", "2026-12-02T15:00:00Z");
+    store("end", customerId, "chat", "{}", "2026-12-04T00:00:00+09:00");
+
+    assertThat(
+            eventReadStore()
+                .countByDate(
+                    organizationId,
+                    OffsetDateTime.parse("2026-12-01T00:00:00+09:00"),
+                    OffsetDateTime.parse("2026-12-04T00:00:00+09:00")))
+        .containsOnly(
+            Map.entry(LocalDate.of(2026, 12, 1), 2L), Map.entry(LocalDate.of(2026, 12, 3), 1L));
+  }
+
+  @Test
+  void 다른_도입사의_이벤트는_날짜마다_센_수에_없다() {
+    store("tx-1", customer("아크메"), "chat", "{}", IN_RANGE);
+
+    assertThat(
+            eventReadStore()
+                .countByDate(
+                    organization(),
+                    OffsetDateTime.parse("2026-12-01T00:00:00+09:00"),
+                    OffsetDateTime.parse("2027-01-01T00:00:00+09:00")))
+        .isEmpty();
+  }
+
+  @Test
+  void 저장한_종류의_이벤트만_있다고_답한다() {
+    store("tx-1", customer("아크메"), "chat", "{}", IN_RANGE);
+
+    assertThat(eventReadStore().existsWithType(organizationId, "chat")).isTrue();
+    assertThat(eventReadStore().existsWithType(organizationId, "embed")).isFalse();
+    assertThat(eventReadStore().existsWithType(organization(), "chat")).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      quoteCharacter = '`',
+      textBlock =
+          """
+          {"token":10}            | true
+          {"token":-0.5}          | true
+          {"token":1e60}          | true
+          {"token":"10"}          | false
+          {"token":true}          | false
+          {"token":null}          | false
+          {"token":{"token":1}}   | false
+          {"other":10}            | false
+          """)
+  void 속성이_숫자인_이벤트만_숫자_속성이_있다고_답한다(String stored, boolean numeric) {
+    store("tx-1", customer("아크메"), "chat", stored, IN_RANGE);
+
+    assertThat(eventReadStore().existsWithNumericProperty(organizationId, "chat", "token"))
+        .isEqualTo(numeric);
+    assertThat(eventReadStore().existsWithNumericProperty(organizationId, "embed", "token"))
+        .isFalse();
   }
 
   private long propertiesBytes(EventSearch search) {

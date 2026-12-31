@@ -2,7 +2,10 @@ package com.meterengine.event.repository;
 
 import com.meterengine.event.dto.Event;
 import com.meterengine.event.service.EventSearch;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,6 +26,13 @@ public interface EventReadStore {
   List<String> findTypes(UUID organizationId, UUID customerId, EventSearch search);
 
   List<String> findMonths(UUID organizationId);
+
+  // 날짜는 한국 시각이다. 이벤트가 없는 날은 결과에 없다.
+  Map<LocalDate, Long> countByDate(UUID organizationId, OffsetDateTime from, OffsetDateTime until);
+
+  boolean existsWithType(UUID organizationId, String type);
+
+  boolean existsWithNumericProperty(UUID organizationId, String type, String property);
 
   Optional<Event> find(UUID organizationId, String transactionId);
 }

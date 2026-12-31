@@ -3,7 +3,7 @@ package com.meterengine.dashboard.service;
 import com.meterengine.dashboard.dto.DashboardInsightsResponse;
 import com.meterengine.dashboard.dto.DashboardInsightsResponse.DailyEventCount;
 import com.meterengine.dashboard.dto.DashboardInsightsResponse.MonthlyAmount;
-import com.meterengine.dashboard.repository.DailyEventCountRepository;
+import com.meterengine.event.api.EventCalendar;
 import com.meterengine.global.security.BusinessEnvironmentContext;
 import com.meterengine.global.time.BillingMonth;
 import com.meterengine.invoice.entity.Invoice;
@@ -29,7 +29,7 @@ public class DashboardInsightsCalculationService {
   private static final int MONTHLY_AMOUNT_MONTHS = 3;
   private final InvoicePaymentService invoicePaymentService;
   private final PaymentSettingService paymentSettingService;
-  private final DailyEventCountRepository dailyEventCountRepository;
+  private final EventCalendar eventCalendar;
   private final DraftInvoiceService draftInvoiceService;
   private final InvoiceRepository invoiceRepository;
   private final Clock clock;
@@ -37,13 +37,13 @@ public class DashboardInsightsCalculationService {
   DashboardInsightsCalculationService(
       InvoicePaymentService invoicePaymentService,
       PaymentSettingService paymentSettingService,
-      DailyEventCountRepository dailyEventCountRepository,
+      EventCalendar eventCalendar,
       DraftInvoiceService draftInvoiceService,
       InvoiceRepository invoiceRepository,
       Clock clock) {
     this.invoicePaymentService = invoicePaymentService;
     this.paymentSettingService = paymentSettingService;
-    this.dailyEventCountRepository = dailyEventCountRepository;
+    this.eventCalendar = eventCalendar;
     this.draftInvoiceService = draftInvoiceService;
     this.invoiceRepository = invoiceRepository;
     this.clock = clock;
@@ -106,11 +106,7 @@ public class DashboardInsightsCalculationService {
   public List<DailyEventCount> count(UUID organizationId, LocalDate firstDate, LocalDate lastDate) {
     if (lastDate.isBefore(firstDate)) return List.of();
     Map<LocalDate, Long> eventCountByDate =
-        dailyEventCountRepository.countByEventDate(
-            organizationId,
-            BusinessEnvironmentContext.scopeId(),
-            startOf(firstDate),
-            startOf(lastDate.plusDays(1)));
+        eventCalendar.count(organizationId, startOf(firstDate), startOf(lastDate.plusDays(1)));
     return firstDate
         .datesUntil(lastDate.plusDays(1))
         .map(

@@ -9,6 +9,8 @@ import com.meterengine.global.clickhouse.ClickHouseGateway;
 import com.meterengine.global.clickhouse.ClickHouseRecord;
 import com.meterengine.global.security.BusinessEnvironmentContext;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,6 +28,9 @@ public class ClickHouseEventReadStore implements EventReadStore {
   private static final String WITHOUT_PROPERTIES = "''";
   private static final String IN_ENVIRONMENT =
       "organization_id = {organization_id:UUID} AND environment_scope_id = {environment_scope_id:UUID}";
+  private static final String OCCURRED_IN_RANGE =
+      "occurred_at >= {occurred_from:DateTime64(6, 'UTC')} AND occurred_at < {occurred_before:DateTime64(6, 'UTC')}";
+  private static final String OF_TYPE = "type = {type:String}";
   private static final String EVENT_COLUMNS =
       "transaction_id, customer_id, type, occurred_at, received_at, request_id, actor_type, actor_id";
   // 이름이 같은 고객은 순위도 같아 그 안에서 번호로 가른다.
@@ -90,6 +95,53 @@ public class ClickHouseEventReadStore implements EventReadStore {
             + " ORDER BY month DESC",
         environmentParameters(organizationId),
         record -> record.string("month"));
+  }
+
+  @Override
+  public Map<LocalDate, Long> countByDate(
+      UUID organizationId, OffsetDateTime from, OffsetDateTime until) {
+    Map<String, Object> parameters = environmentParameters(organizationId);
+    parameters.put("occurred_from", ClickHouseDateTime64.nearestTextOf(from.toInstant()));
+    parameters.put("occurred_before", ClickHouseDateTime64.nearestTextOf(until.toInstant()));
+    return clickHouseGateway
+        .query(
+            "SELECT toString(toDate(occurred_at, 'Asia/Seoul')) AS event_date, count() AS events FROM event FINAL WHERE "
+                + String.join(" AND ", IN_ENVIRONMENT, OCCURRED_IN_RANGE)
+                + " GROUP BY event_date",
+            parameters,
+            record ->
+                Map.entry(LocalDate.parse(record.string("event_date")), record.integer("events")))
+        .stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+  }
+
+  @Override
+  public boolean existsWithType(UUID organizationId, String type) {
+    Map<String, Object> parameters = environmentParameters(organizationId);
+    parameters.put("type", type);
+    return exists(OF_TYPE, parameters);
+  }
+
+  @Override
+  public boolean existsWithNumericProperty(UUID organizationId, String type, String property) {
+    Map<String, Object> parameters = environmentParameters(organizationId);
+    parameters.put("type", type);
+    parameters.put("property", property);
+    return exists(
+        OF_TYPE
+            + " AND (has(decimal_properties, {property:String}) OR has(oversized_number_properties, {property:String}))",
+        parameters);
+  }
+
+  private boolean exists(String condition, Map<String, Object> parameters) {
+    return !clickHouseGateway
+        .query(
+            "SELECT 1 AS found FROM event WHERE "
+                + String.join(" AND ", IN_ENVIRONMENT, condition)
+                + " LIMIT 1",
+            parameters,
+            record -> record.integer("found"))
+        .isEmpty();
   }
 
   @Override
@@ -186,8 +238,7 @@ public class ClickHouseEventReadStore implements EventReadStore {
     List<String> conditions = new ArrayList<>();
     Map<String, Object> parameters = environmentParameters(organizationId);
     conditions.add(IN_ENVIRONMENT);
-    conditions.add("occurred_at >= {occurred_from:DateTime64(6, 'UTC')}");
-    conditions.add("occurred_at < {occurred_before:DateTime64(6, 'UTC')}");
+    conditions.add(OCCURRED_IN_RANGE);
     parameters.put(
         "occurred_from", ClickHouseDateTime64.nearestTextOf(search.fromAt().toInstant()));
     parameters.put(
@@ -197,7 +248,7 @@ public class ClickHouseEventReadStore implements EventReadStore {
       parameters.put("customer_id", customerId);
     }
     if (isGiven(type)) {
-      conditions.add("type = {type:String}");
+      conditions.add(OF_TYPE);
       parameters.put("type", type);
     }
     if (isGiven(search.query())) {

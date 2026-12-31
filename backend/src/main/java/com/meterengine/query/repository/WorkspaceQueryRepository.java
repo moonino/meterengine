@@ -1,7 +1,7 @@
 package com.meterengine.query.repository;
 
 import com.meterengine.customer.dto.CustomerResponse;
-import com.meterengine.event.repository.EventRepository;
+import com.meterengine.event.api.EventCalendar;
 import com.meterengine.global.security.BusinessEnvironmentContext;
 import com.meterengine.global.validation.ArchiveStatus;
 import com.meterengine.metric.dto.BillableMetricResponse;
@@ -65,10 +65,13 @@ public class WorkspaceQueryRepository {
       """;
   private final JdbcTemplate jdbcTemplate;
   private final JsonMapper jsonMapper;
+  private final EventCalendar eventCalendar;
 
-  WorkspaceQueryRepository(JdbcTemplate jdbcTemplate, JsonMapper jsonMapper) {
+  WorkspaceQueryRepository(
+      JdbcTemplate jdbcTemplate, JsonMapper jsonMapper, EventCalendar eventCalendar) {
     this.jdbcTemplate = jdbcTemplate;
     this.jsonMapper = jsonMapper;
+    this.eventCalendar = eventCalendar;
   }
 
   public SearchPageResponse<CustomerResponse> customers(
@@ -314,6 +317,9 @@ public class WorkspaceQueryRepository {
   }
 
   public List<String> months(UUID organizationId, String resource) {
+    if ("usage".equals(resource)) {
+      return eventCalendar.months(organizationId);
+    }
     String sql =
         switch (resource) {
           case "invoices" ->
@@ -322,11 +328,6 @@ public class WorkspaceQueryRepository {
           case "billable-metric-prices" ->
               "SELECT DISTINCT effective_from AS month FROM price_rate WHERE organization_id = ?"
                   + " AND environment_scope_id = ? ORDER BY month DESC";
-          case "usage" ->
-              "SELECT DISTINCT to_char(occurred_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM') AS month"
-                  + " FROM event WHERE organization_id = ? AND environment_scope_id = ?"
-                  + EventRepository.OPENABLE_MONTH_CONDITION
-                  + " ORDER BY month DESC";
           default -> throw new IllegalArgumentException("Unknown months resource");
         };
     return jdbcTemplate.query(

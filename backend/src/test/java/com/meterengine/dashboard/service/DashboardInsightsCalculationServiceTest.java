@@ -8,7 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.meterengine.dashboard.dto.DashboardInsightsResponse.MonthlyAmount;
-import com.meterengine.dashboard.repository.DailyEventCountRepository;
+import com.meterengine.event.api.EventCalendar;
 import com.meterengine.invoice.repository.InvoiceRepository;
 import com.meterengine.invoice.service.DraftInvoiceService;
 import com.meterengine.payment.dto.ListInvoicePaymentsResponse;
@@ -34,7 +34,7 @@ class DashboardInsightsCalculationServiceTest {
       new DashboardInsightsCalculationService(
           invoicePaymentService,
           paymentSettingService,
-          mock(DailyEventCountRepository.class),
+          mock(EventCalendar.class),
           draftInvoiceService,
           mock(InvoiceRepository.class),
           Clock.fixed(Instant.parse("2026-10-15T03:00:00Z"), ZoneOffset.UTC));

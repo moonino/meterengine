@@ -1,7 +1,7 @@
 package com.meterengine.event.service;
 
 import com.meterengine.event.dto.UnbilledEventsResponse;
-import com.meterengine.event.repository.UnbilledEventRepository;
+import com.meterengine.event.repository.UnbilledEventStore;
 import com.meterengine.global.time.BillingMonth;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -12,11 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class UnbilledEventService {
-  private final UnbilledEventRepository unbilledEventRepository;
+  private final UnbilledEventStore unbilledEventStore;
   private final Clock clock;
 
-  UnbilledEventService(UnbilledEventRepository unbilledEventRepository, Clock clock) {
-    this.unbilledEventRepository = unbilledEventRepository;
+  UnbilledEventService(UnbilledEventStore unbilledEventStore, Clock clock) {
+    this.unbilledEventStore = unbilledEventStore;
     this.clock = clock;
   }
 
@@ -40,9 +40,9 @@ public class UnbilledEventService {
     return new UnbilledEventsResponse(
         month.toString(),
         cutoffAt,
-        unbilledEventRepository.findUnmatchedTypes(organizationId, startAt, cutoffAt),
-        unbilledEventRepository.findNonNumericValues(organizationId, startAt, cutoffAt),
-        unbilledEventRepository.findFutureTimestamps(organizationId, startAt, endAt, cutoffAt),
-        unbilledEventRepository.findNegativeQuantities(organizationId, startAt, cutoffAt));
+        unbilledEventStore.findUnmatchedTypes(organizationId, startAt, cutoffAt),
+        unbilledEventStore.findNonNumericValues(organizationId, startAt, cutoffAt),
+        unbilledEventStore.findFutureTimestamps(organizationId, startAt, endAt, cutoffAt),
+        unbilledEventStore.findNegativeQuantities(organizationId, startAt, cutoffAt));
   }
 }

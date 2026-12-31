@@ -13,13 +13,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public class UnbilledEventRepository {
+public class UnbilledEventRepository implements UnbilledEventStore {
   private final JdbcTemplate jdbcTemplate;
 
   UnbilledEventRepository(JdbcTemplate jdbcTemplate) {
     this.jdbcTemplate = jdbcTemplate;
   }
 
+  @Override
   public UnmatchedType findUnmatchedTypes(
       UUID organizationId, OffsetDateTime startAt, OffsetDateTime cutoffAt) {
     List<TypeCount> counts =
@@ -39,6 +40,7 @@ public class UnbilledEventRepository {
         counts.stream().mapToLong(TypeCount::eventCount).sum(), counts.stream().limit(20).toList());
   }
 
+  @Override
   public MetricCounts findNonNumericValues(
       UUID organizationId, OffsetDateTime startAt, OffsetDateTime cutoffAt) {
     return metricCounts(
@@ -51,6 +53,7 @@ public class UnbilledEventRepository {
             + " DISTINCT FROM 'number' END");
   }
 
+  @Override
   public MetricCounts findNegativeQuantities(
       UUID organizationId, OffsetDateTime startAt, OffsetDateTime cutoffAt) {
     return metricCounts(
@@ -62,6 +65,7 @@ public class UnbilledEventRepository {
             + " < 0 ELSE false END");
   }
 
+  @Override
   public FutureTimestamp findFutureTimestamps(
       UUID organizationId, OffsetDateTime startAt, OffsetDateTime endAt, OffsetDateTime cutoffAt) {
     return jdbcTemplate.queryForObject(

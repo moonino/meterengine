@@ -40,7 +40,8 @@ load_number() {
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-echo "전환 단계 $(postgres 'SELECT stage FROM event_store_transition'), 다시 보내는 주기 ${RESEND_PERIOD}건마다 한 건, 처음 보낸 뒤 ${RESEND_DELAY_SECONDS}초 지난 것"
+stage="$(current_stage)"
+echo "전환 단계 ${stage}, 다시 보내는 주기 ${RESEND_PERIOD}건마다 한 건, 처음 보낸 뒤 ${RESEND_DELAY_SECONDS}초 지난 것"
 read -r duplicates_before caught_before missed_before <<< "$(duplicate_counts)"
 
 BASE_URL="${BASE_URL:-http://localhost:28080}" \
@@ -56,6 +57,11 @@ if [ "$failed" != 0 ]; then
   exit 1
 fi
 unique=$((sent - resent))
+# 단계 4에서는 PostgreSQL에 한 건도 들어가지 않아야 한다.
+expected_in_postgres="$unique"
+if [ "$stage" = "$CLICKHOUSE_ONLY_STAGE" ]; then
+  expected_in_postgres=0
+fi
 prefix="${RUN_ID}-steady-"
 in_postgres="$(postgres "SELECT count(*) FROM event WHERE starts_with(transaction_id, '$prefix')")"
 in_clickhouse="$(clickhouse "SELECT count() FROM event FINAL WHERE startsWith(transaction_id, '$prefix')")"
@@ -67,15 +73,15 @@ echo "저장된 이벤트: PostgreSQL ${in_postgres}, ClickHouse ${in_clickhouse
 if [ "$(window_counter_lines)" = 0 ]; then
   echo "컨슈머가 가려낸 중복 ${duplicates}(이 판의 컨슈머에는 중복 확인 창의 지표가 없다)"
 else
-  echo "컨슈머가 가려낸 중복 ${duplicates}(창이 가려낸 것 $((caught_after - caught_before)), 창이 놓쳐 저장소가 가려낸 것 $((missed_after - missed_before)))"
+  echo "컨슈머가 가려낸 중복 ${duplicates}(창이 가려낸 것 $((caught_after - caught_before)), 창이 놓쳐 같은 묶음 안이나 저장소에서 가려낸 것 $((missed_after - missed_before)))"
 fi
 
-if [ "$in_postgres" != "$unique" ] || [ "$in_clickhouse" != "$unique" ]; then
-  echo "저장된 건수가 고유한 번호 수와 다르다" >&2
+if [ "$in_postgres" != "$expected_in_postgres" ] || [ "$in_clickhouse" != "$unique" ]; then
+  echo "저장된 건수가 기대한 수와 다르다(PostgreSQL ${expected_in_postgres}, ClickHouse ${unique})" >&2
   exit 1
 fi
 if [ "$duplicates" != "$resent" ]; then
   echo "가려낸 중복 수가 다시 보낸 수와 다르다" >&2
   exit 1
 fi
-echo "저장된 건수가 고유한 번호 수와 같고, 가려낸 중복 수가 다시 보낸 수와 같다"
+echo "저장된 건수가 기대한 수(PostgreSQL ${expected_in_postgres}, ClickHouse ${unique})와 같고, 가려낸 중복 수가 다시 보낸 수와 같다"

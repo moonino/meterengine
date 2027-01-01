@@ -125,6 +125,33 @@ class StagedEventStoreRetryTest {
     assertThat(clickHouseCount()).isEqualTo(BATCH_SIZE);
   }
 
+  @Test
+  void 쓰기를_멈추면_다시_온_묶음도_ClickHouse가_걸러_한_번만_들어간다() {
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.CLICKHOUSE_ONLY);
+    StagedEventStore stagedEventStore = stagedEventStore(clickHouse());
+
+    List<EventTransactionKey> first = stagedEventStore.insertAllMessagesIfAbsent(batch);
+    List<EventTransactionKey> again = stagedEventStore.insertAllMessagesIfAbsent(batch);
+
+    assertThat(first).hasSize(BATCH_SIZE);
+    assertThat(again).isEmpty();
+    assertThat(postgresCount()).isZero();
+    assertThat(clickHouseCount()).isEqualTo(BATCH_SIZE);
+  }
+
+  // 이중 쓰기 동안 두 저장소에 들어간 이벤트가 쓰기를 멈춘 뒤에 다시 온 경우다.
+  @Test
+  void 쓰기를_멈추기_전에_받은_이벤트가_다시_와도_넣지_않는다() {
+    StagedEventStore stagedEventStore = stagedEventStore(clickHouse());
+    storeInConsumerTransaction(stagedEventStore);
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.CLICKHOUSE_ONLY);
+
+    List<EventTransactionKey> again = stagedEventStore.insertAllMessagesIfAbsent(batch);
+
+    assertThat(again).isEmpty();
+    assertThat(clickHouseCount()).isEqualTo(BATCH_SIZE);
+  }
+
   private StagedEventStore stagedEventStore(EventStore clickHouseEventStore) {
     return new StagedEventStore(eventRepository, clickHouseEventStore, eventStoreStageCache);
   }

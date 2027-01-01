@@ -75,7 +75,8 @@ class StagedEventStoreTest {
   }
 
   @Test
-  void 이미_있는_이벤트는_PostgreSQL에서만_찾는다() {
+  void PostgreSQL에_쓰는_동안_이미_있는_이벤트는_PostgreSQL에서만_찾는다() {
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.READ_CUTOVER);
     when(postgresEventStore.findExistingTransactionKeys(List.of(transactionKey)))
         .thenReturn(List.of(transactionKey));
 
@@ -84,6 +85,32 @@ class StagedEventStoreTest {
 
     assertThat(existing).containsExactly(transactionKey);
     verifyNoInteractions(clickHouseEventStore);
+  }
+
+  @Test
+  void 쓰기를_멈추면_ClickHouse에만_넣고_넣은_키도_ClickHouse가_돌려준_것이다() {
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.CLICKHOUSE_ONLY);
+    when(clickHouseEventStore.insertAllMessagesIfAbsent(List.of(insertion)))
+        .thenReturn(List.of(transactionKey));
+
+    List<EventTransactionKey> inserted =
+        stagedEventStore.insertAllMessagesIfAbsent(List.of(insertion));
+
+    assertThat(inserted).containsExactly(transactionKey);
+    verifyNoInteractions(postgresEventStore);
+  }
+
+  @Test
+  void 쓰기를_멈추면_이미_있는_이벤트를_ClickHouse에서만_찾는다() {
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.CLICKHOUSE_ONLY);
+    when(clickHouseEventStore.findExistingTransactionKeys(List.of(transactionKey)))
+        .thenReturn(List.of(transactionKey));
+
+    List<EventTransactionKey> existing =
+        stagedEventStore.findExistingTransactionKeys(List.of(transactionKey));
+
+    assertThat(existing).containsExactly(transactionKey);
+    verifyNoInteractions(postgresEventStore);
   }
 
   private static EventMessageInsertion insertion() {

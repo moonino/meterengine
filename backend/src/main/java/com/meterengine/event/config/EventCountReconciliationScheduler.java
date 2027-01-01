@@ -48,7 +48,7 @@ public class EventCountReconciliationScheduler {
       cron = "${meterengine.event.count-reconciliation-cron:0 30 4 * * *}",
       zone = "Asia/Seoul")
   public void reconcile() {
-    if (!eventStoreStageCache.current().writesToClickHouse()) {
+    if (!eventStoreStageCache.current().writesToBothStores()) {
       return;
     }
     OffsetDateTime slot = ScheduledSlot.nearestMinute(clock);

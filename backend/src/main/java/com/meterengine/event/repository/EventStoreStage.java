@@ -7,7 +7,9 @@ public enum EventStoreStage {
   BEFORE_TRANSITION(0),
   DUAL_WRITE(1),
   SHADOW_READ(2),
-  READ_CUTOVER(3);
+  READ_CUTOVER(3),
+  // 이 단계부터 받은 이벤트는 PostgreSQL에 없다. 3으로 되돌려도 그 이벤트는 채워지지 않는다.
+  CLICKHOUSE_ONLY(4);
 
   private final int number;
 
@@ -31,11 +33,19 @@ public enum EventStoreStage {
     return this != BEFORE_TRANSITION;
   }
 
+  public boolean writesToPostgres() {
+    return this != CLICKHOUSE_ONLY;
+  }
+
+  public boolean writesToBothStores() {
+    return writesToPostgres() && writesToClickHouse();
+  }
+
   public boolean shadowsReads() {
     return this == SHADOW_READ || this == READ_CUTOVER;
   }
 
   public boolean readsFromClickHouse() {
-    return this == READ_CUTOVER;
+    return this == READ_CUTOVER || this == CLICKHOUSE_ONLY;
   }
 }

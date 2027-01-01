@@ -65,10 +65,36 @@ class EventStoreStageTest {
   }
 
   @Test
-  void 읽기_전환_단계에서만_ClickHouse에서_읽는다() {
+  void 읽기_전환부터_ClickHouse에서_읽는다() {
     assertThat(EventStoreStage.BEFORE_TRANSITION.readsFromClickHouse()).isFalse();
     assertThat(EventStoreStage.DUAL_WRITE.readsFromClickHouse()).isFalse();
     assertThat(EventStoreStage.SHADOW_READ.readsFromClickHouse()).isFalse();
     assertThat(EventStoreStage.READ_CUTOVER.readsFromClickHouse()).isTrue();
+    assertThat(EventStoreStage.CLICKHOUSE_ONLY.readsFromClickHouse()).isTrue();
+  }
+
+  @Test
+  void 번호_4는_쓰기_중단이다() {
+    assertThat(EventStoreStage.of(4)).isEqualTo(EventStoreStage.CLICKHOUSE_ONLY);
+  }
+
+  @Test
+  void 쓰기_중단에서만_PostgreSQL에_쓰지_않는다() {
+    assertThat(EventStoreStage.values())
+        .filteredOn(stage -> !stage.writesToPostgres())
+        .containsExactly(EventStoreStage.CLICKHOUSE_ONLY);
+  }
+
+  @Test
+  void 전환_전과_쓰기_중단에서는_한_저장소에만_쓴다() {
+    assertThat(EventStoreStage.values())
+        .filteredOn(stage -> !stage.writesToBothStores())
+        .containsExactly(EventStoreStage.BEFORE_TRANSITION, EventStoreStage.CLICKHOUSE_ONLY);
+  }
+
+  @Test
+  void 쓰기_중단에서는_ClickHouse에_쓰고_그림자_조회를_하지_않는다() {
+    assertThat(EventStoreStage.CLICKHOUSE_ONLY.writesToClickHouse()).isTrue();
+    assertThat(EventStoreStage.CLICKHOUSE_ONLY.shadowsReads()).isFalse();
   }
 }

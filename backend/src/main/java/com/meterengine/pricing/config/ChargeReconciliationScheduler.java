@@ -44,7 +44,7 @@ public class ChargeReconciliationScheduler {
       cron = "${meterengine.pricing.charge-reconciliation-cron:0 50 4 * * *}",
       zone = "Asia/Seoul")
   public void reconcile() {
-    if (!eventStoreTransition.writesToClickHouse()) {
+    if (!eventStoreTransition.writesToBothStores()) {
       return;
     }
     OffsetDateTime slot = ScheduledSlot.nearestMinute(clock);

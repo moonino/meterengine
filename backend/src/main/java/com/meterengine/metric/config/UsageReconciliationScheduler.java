@@ -44,7 +44,7 @@ public class UsageReconciliationScheduler {
       cron = "${meterengine.metric.usage-reconciliation-cron:0 40 4 * * *}",
       zone = "Asia/Seoul")
   public void reconcile() {
-    if (!eventStoreTransition.writesToClickHouse()) {
+    if (!eventStoreTransition.writesToBothStores()) {
       return;
     }
     OffsetDateTime slot = ScheduledSlot.nearestMinute(clock);

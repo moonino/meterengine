@@ -1,8 +1,10 @@
 # backend 이미지를 두는 저장소와, 거기에 올리는 GitHub Actions의 역할, 받아 가는 클러스터의 계정을 만든다.
 variable "github_repository" {
+  # GitHub가 이름 뒤에 바뀌지 않는 번호를 붙여 보낸다. 같은 이름으로 다시 만든 저장소는 번호가 달라 받지 못한다.
+  # 값은 `gh api repos/moonino/meterengine/actions/oidc/customization/sub`의 sub_claim_prefix에서 본다.
   description = "이미지를 올릴 수 있는 단 하나의 저장소"
   type        = string
-  default     = "moonino/meterengine"
+  default     = "moonino@119645011/meterengine@1495794093"
 }
 
 variable "kept_image_count" {

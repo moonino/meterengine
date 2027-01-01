@@ -20,6 +20,8 @@ if ! kind get clusters | grep -qx "$CLUSTER_NAME"; then
 fi
 
 kubectl apply -f "$KUBERNETES_HOME/infra/namespace.yaml"
+# 백업과 이미지 받기에 쓰는 AWS 키. deploy/aws/issue-keys.sh로 먼저 만들어 둔다
+"$KUBERNETES_HOME/scripts/load-aws-secrets.sh"
 # infra의 ClickHouseInstallation은 이 운영 도구가 넣는 CRD가 있어야 적용된다
 helm upgrade --install clickhouse-operator altinity-clickhouse-operator --repo https://helm.altinity.com \
   --version "$CLICKHOUSE_OPERATOR_CHART_VERSION" -n clickhouse-operator --create-namespace \

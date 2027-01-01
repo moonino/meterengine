@@ -1,0 +1,52 @@
+# 날마다 이벤트 표 전체를 S3에 백업한다. 접속 정보(clickhouse-backup)는 scripts/set-backup-key.sh가 넣는다.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: clickhouse-backup
+  namespace: meterengine
+spec:
+  schedule: "0 4 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          # ClickHouse의 이미지가 이미 있는 노드에서 돈다
+          nodeSelector: { meterengine/node: clickhouse }
+          tolerations:
+            - { key: meterengine/node, value: clickhouse, effect: NoSchedule }
+          containers:
+            - name: backup
+              image: clickhouse/clickhouse-server:26.8
+              command: ["bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  name="event-$(date -u +%Y%m%dT%H%M%SZ)"
+                  # clickhouse-client는 실패하면 쿼리를 키까지 로그에 찍는다. HTTP의 오류에는 쿼리가 들어 있지 않다.
+                  query="$(mktemp)"
+                  cat > "$query" <<SQL
+                  BACKUP TABLE ${CLICKHOUSE_DATABASE}.event
+                  TO S3('${BACKUP_URL}/${name}', '${AWS_ACCESS_KEY_ID}', '${AWS_SECRET_ACCESS_KEY}')
+                  SQL
+                  wget -nv --tries=1 --timeout=1500 --content-on-error -O - --post-file="$query" \
+                    --header "X-ClickHouse-User: $CLICKHOUSE_USER" --header "X-ClickHouse-Key: $CLICKHOUSE_PASSWORD" \
+                    http://clickhouse:8123/
+                  echo "백업했다: ${name}"
+              env:
+                - name: CLICKHOUSE_USER
+                  valueFrom: { secretKeyRef: { name: clickhouse, key: username } }
+                - name: CLICKHOUSE_PASSWORD
+                  valueFrom: { secretKeyRef: { name: clickhouse, key: password } }
+                - name: CLICKHOUSE_DATABASE
+                  value: default
+              envFrom:
+                - secretRef: { name: clickhouse-backup }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 256Mi }

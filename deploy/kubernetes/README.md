@@ -76,7 +76,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | --- | --- |
 | `kind/cluster.yaml` | control-plane의 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
 | `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 역할마다 정한 수와 크기로 자른다. 수와 크기는 이 파일의 상수다 |
-| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse, Redis |
+| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse와 날마다 도는 백업, Redis |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
@@ -89,6 +89,8 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
 | `scripts/build-image.sh` | 주어진 커밋으로 이미지를 만들어 노드에 싣는다 |
 | `scripts/argocd-sync.sh` | Argo CD의 자동 맞춤을 잠깐 멈추고 다시 켜는 함수. 측정 스크립트가 불러 쓴다 |
+| `scripts/load-aws-secrets.sh` | 파라미터 스토어의 키를 클러스터의 Secret에 넣는다 |
+| `scripts/restore-event-check.sh` | S3의 백업을 별도 데이터베이스에 되살려 지금 표와 비교한다 |
 | `scripts/down.sh` | 클러스터를 지운다 |
 
 ## 사전 준비
@@ -228,6 +230,24 @@ measurements/dual-write/scripts/compare-stores.sh 2026-01-01T00:00:00+09:00 2027
 - 새 정의로 넣는 판의 이미지가 먼저 떠 있어야 한다(`chart/values.yaml`의 `image.tag`). 옛 판은 새 열을 채우지 않는다.
 - `event_backfill`의 줄을 지워야 Job이 처음부터 다시 옮긴다. 지우지 않으면 다 옮긴 것으로 보고 아무것도 넣지 않는다.
 - 부하가 없으면 `--set backfill.pause=0ms`를 더해 쉬지 않고 옮겨도 된다. 1,309,012건에 98초였다.
+
+## ClickHouse 백업과 복구
+
+날마다 새벽 4시(한국 시각)에 이벤트 표 전체를 S3에 백업한다(`infra/clickhouse-backup.yaml`). 하나하나가 전체 백업이라 백업 하나만 있으면 복구할 수 있다. 7일이 지난 백업은 S3가 지운다. 노트북이 잠들어 있으면 깨어난 뒤에 돈다.
+
+버킷과 키는 [`deploy/aws`](../aws/README.md)에서 먼저 만든다. 클러스터를 다시 만들면 `scripts/load-aws-secrets.sh`가 같은 키를 다시 넣는다. 새로 만든 키는 몇 초 지나야 쓸 수 있다.
+
+바로 백업하고, 되살려 비교한다.
+
+```
+kubectl -n meterengine create job --from=cronjob/clickhouse-backup backup-now
+kubectl -n meterengine logs job/backup-now
+deploy/kubernetes/scripts/restore-event-check.sh <로그에 나온 백업 이름>
+```
+
+- 비교가 끝나도 되살린 데이터베이스 `restore_check`는 남는다. 다 봤으면 `DROP DATABASE restore_check`로 지운다.
+- 2027-01-01에 1,584,228건을 백업하고 되살려 건수와 내용이 같은 것을 확인했다. 백업 하나는 약 59MiB이고, 백업은 몇 초, 되살려 비교하는 데는 23초 걸렸다.
+- **실제로 표를 잃었을 때의 복구는 아직 시험하지 않았다.** 백업 뒤에 받은 이벤트는 Kafka(7일 보관)를 다시 읽어 채운다. 그 전에 Redis의 중복 확인 창을 비워야 한다. 비우지 않으면 최근 1시간의 이벤트를 이미 저장한 것으로 알고 버린다.
 
 ## 지우기
 

@@ -1,6 +1,8 @@
 # 두 저장소와 전환 단계를 다루는 함수. 이 폴더의 측정 스크립트가 source로 읽는다. env.sh를 먼저 읽어야 한다.
 STAGE_METRIC=meterengine_event_store_stage
 STAGE_TIMEOUT_SECONDS=60
+# PostgreSQL에 이벤트를 쓰지 않는 단계다.
+CLICKHOUSE_ONLY_STAGE=4
 CLICKHOUSE_POD=chi-meterengine-events-0-0-0
 # 복사본을 볼 때는 두 이름을 바꿔 준다(measurements/backfill/README.md).
 POSTGRES_DATABASE="${POSTGRES_DATABASE:-meterengine}"
@@ -82,12 +84,25 @@ mean_delay_between() {
   echo "$1 $2" | awk '{ stored = $4 - $2; if (stored > 0) printf "%.0fms (%d건)", ($3 - $1) / stored * 1000, stored; else printf "저장 0건" }'
 }
 
+current_stage() {
+  postgres 'SELECT stage FROM event_store_transition'
+}
+
+# 단계 4부터 PostgreSQL의 건수는 늘지 않는다. 쓰고 있는 저장소의 건수를 본다.
+stored_count() {
+  if [ "$(current_stage)" = "$CLICKHOUSE_ONLY_STAGE" ]; then
+    clickhouse 'SELECT count() FROM event'
+  else
+    postgres 'SELECT count(*) FROM event'
+  fi
+}
+
 wait_until_stored() {
   local before=-1 now
-  now=$(postgres 'SELECT count(*) FROM event')
+  now=$(stored_count)
   until [ "$now" = "$before" ]; do
     sleep 5
     before=$now
-    now=$(postgres 'SELECT count(*) FROM event')
+    now=$(stored_count)
   done
 }

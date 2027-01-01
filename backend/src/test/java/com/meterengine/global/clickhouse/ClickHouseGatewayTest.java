@@ -2,11 +2,17 @@ package com.meterengine.global.clickhouse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.clickhouse.ClickHouseContainer;
 
 class ClickHouseGatewayTest {
@@ -55,5 +61,34 @@ class ClickHouseGatewayTest {
 
   private static List<String> notesReadBy(ClickHouseGateway gateway) {
     return gateway.query(FIND_NOTES, Map.of(), record -> record.string("text"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 5_000, 50_000})
+  void 긴_목록도_매개변수로_보낸다(int size) {
+    List<UUID> ids = Stream.generate(UUID::randomUUID).limit(size).toList();
+
+    List<Long> counts =
+        defaultDatabaseGateway.query(
+            "SELECT length({ids:Array(UUID)}) AS value, countIf(toUUID({id:String}) IN {ids:Array(UUID)}) AS found FROM numbers(1)",
+            Map.of("ids", ids, "id", size == 0 ? UUID.randomUUID() : ids.getLast()),
+            record -> record.integer("value") + record.integer("found"));
+
+    assertThat(counts).containsExactly(size == 0 ? 0L : size + 1L);
+  }
+
+  @Test
+  void 긴_글자_목록의_순서와_특수문자를_지킨다() {
+    String special = "따옴표'와 \\역슬래시\n줄";
+    List<String> texts = new ArrayList<>(Collections.nCopies(3_000, "한글이 든 꽤 긴 글자 묶음입니다"));
+    texts.add(special);
+
+    List<String> last =
+        defaultDatabaseGateway.query(
+            "SELECT {texts:Array(String)}[-1] AS value",
+            Map.of("texts", texts),
+            record -> record.string("value"));
+
+    assertThat(last).containsExactly(special);
   }
 }

@@ -44,6 +44,8 @@ public class ClickHouseGateway implements AutoCloseable {
             .setUsername(username)
             .setPassword(password)
             .setDefaultDatabase(database)
+            // 주소에 붙이면 매개변수를 모두 합쳐 1MiB까지만 보낼 수 있다.
+            .useHttpFormDataForQuery(true)
             .build());
   }
 
@@ -74,8 +76,9 @@ public class ClickHouseGateway implements AutoCloseable {
   // 값은 SQL 글자에 붙이지 않고 {이름:형} 자리에 매개변수로 준다.
   public <T> List<T> query(
       String sql, Map<String, Object> parameters, Function<ClickHouseRecord, T> recordMapper) {
+    ClickHouseStatement statement = ClickHouseStatement.of(sql, parameters);
     try {
-      return client.queryAll(sql, parameters).stream()
+      return client.queryAll(statement.sql(), statement.valueByParameterName()).stream()
           .map(ClickHouseGateway::record)
           .map(recordMapper)
           .toList();

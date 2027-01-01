@@ -1,0 +1,102 @@
+name: backend 배포
+
+# transition에 머지된 backend를 시험하고, 이미지를 ECR에 올리고, 배포 구성 저장소의 태그를 바꾼다.
+# 클러스터에 올리는 것은 Argo CD다. 여기서는 클러스터에 접속하지 않는다.
+# 되돌릴 때는 배포 구성 저장소(moonino/meterengine-deploy)의 커밋을 되돌린다.
+
+on:
+  push:
+    branches: [transition]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-deploy.yml'
+
+# 앞의 배포가 끝난 뒤에 돈다. 태그를 바꾸는 순서가 머지한 순서와 같아야 한다.
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+  # 공개 저장소라 계정 번호를 적지 않는다. Secret이라 실행 로그에서도 가려진다
+  AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+  IMAGE_REPOSITORY: meterengine-backend
+  DEPLOY_REPOSITORY: moonino/meterengine-deploy
+
+jobs:
+  test:
+    # 다른 저장소가 이 파일을 가져가도 돌지 않게 한다
+    if: github.repository == 'moonino/meterengine'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew build
+
+  image:
+    needs: test
+    # 클러스터의 노드가 arm64다
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tag
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/meterengine-image-push
+          aws-region: ${{ env.AWS_REGION }}
+          # 이 계정이 아니면 멈춘다
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      # 태그는 덮어쓸 수 없다. 워크플로를 다시 돌리면 이미 올린 이미지를 그대로 쓴다.
+      - name: 이미지를 만들어 올린다
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.IMAGE_REPOSITORY }}:${{ steps.tag.outputs.tag }}
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "이미 올린 이미지다: $IMAGE"
+            exit 0
+          fi
+          docker build --provenance=false -t "$IMAGE" backend
+          docker push "$IMAGE"
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.DEPLOY_REPOSITORY }}
+          ref: main
+          # 배포 구성 저장소에만 쓸 수 있는 키다
+          ssh-key: ${{ secrets.DEPLOY_REPOSITORY_KEY }}
+      - name: 올릴 판을 적는다
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          # 숫자로만 된 커밋 번호를 YAML이 숫자로 읽지 않게 따옴표를 붙인다
+          yq -i '.image.tag = strenv(TAG) | .image.tag style="double"' meterengine/values.yaml
+          if git diff --quiet; then
+            echo "이미 적힌 판이다: $TAG"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore: backend를 ${TAG}로 올린다"
+          git push

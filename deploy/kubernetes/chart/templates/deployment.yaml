@@ -44,6 +44,10 @@ spec:
           labelSelector:
             matchLabels:
               app.kubernetes.io/component: {{ $role }}
+      {{- with $.Values.image.pullSecretName }}
+      imagePullSecrets:
+        - name: {{ . }}
+      {{- end }}
       containers:
         - name: backend
           image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"

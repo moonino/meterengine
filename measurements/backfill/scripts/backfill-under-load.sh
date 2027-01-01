@@ -24,7 +24,7 @@ source "$DUAL_WRITE_SCRIPTS/stores.sh"
 source "$REPOSITORY/deploy/kubernetes/scripts/argocd-sync.sh"
 # 재는 동안 helm으로 바꾼 값을 Argo CD가 되돌리지 않게 한다. 끝나면 다시 켜서 Git의 내용으로 돌아간다.
 pause_automatic_sync
-DEPLOYED_IMAGE_TAG="$(deployed_image_tag)"
+DEPLOYED_IMAGE_VALUES="$(deployed_image_values)"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"; resume_automatic_sync' EXIT
@@ -37,11 +37,11 @@ turn_dual_write_on() {
 }
 
 create_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" --set backfill.enabled=true >/dev/null
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set-string "$DEPLOYED_IMAGE_VALUES" --set backfill.enabled=true >/dev/null
 }
 
 remove_backfill_job() {
-  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set image.tag="$DEPLOYED_IMAGE_TAG" >/dev/null
+  helm upgrade meterengine "$CHART" -n "$NAMESPACE" --reset-values --set-string "$DEPLOYED_IMAGE_VALUES" >/dev/null
 }
 
 job_conditions() {

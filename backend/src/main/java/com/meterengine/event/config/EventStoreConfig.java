@@ -3,13 +3,18 @@ package com.meterengine.event.config;
 import com.meterengine.customer.api.CustomerNames;
 import com.meterengine.event.api.EventMeters;
 import com.meterengine.event.api.EventStoreTransition;
+import com.meterengine.event.api.InvoicedCustomers;
+import com.meterengine.event.repository.ClickHouseEventIssueStore;
 import com.meterengine.event.repository.ClickHouseEventReadStore;
 import com.meterengine.event.repository.ClickHouseEventStore;
 import com.meterengine.event.repository.ClickHouseUnbilledEventStore;
+import com.meterengine.event.repository.EventIssueRepository;
+import com.meterengine.event.repository.EventIssueStore;
 import com.meterengine.event.repository.EventReadStore;
 import com.meterengine.event.repository.EventRepository;
 import com.meterengine.event.repository.EventStore;
 import com.meterengine.event.repository.EventStoreStageCache;
+import com.meterengine.event.repository.ReadCutoverEventIssueStore;
 import com.meterengine.event.repository.ReadCutoverEventReadStore;
 import com.meterengine.event.repository.ReadCutoverUnbilledEventStore;
 import com.meterengine.event.repository.StagedEventStore;
@@ -20,6 +25,7 @@ import com.meterengine.global.clickhouse.ClickHouseGateway;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
 public class EventStoreConfig {
@@ -59,6 +65,23 @@ public class EventStoreConfig {
     return new ReadCutoverUnbilledEventStore(
         unbilledEventRepository,
         new ClickHouseUnbilledEventStore(clickHouseGateway, eventMeters),
+        eventStoreTransition::readsFromClickHouse);
+  }
+
+  @Bean
+  @Primary
+  EventIssueStore readCutoverEventIssueStore(
+      EventIssueRepository eventIssueRepository,
+      ClickHouseGateway clickHouseGateway,
+      EventMeters eventMeters,
+      CustomerNames customerNames,
+      InvoicedCustomers invoicedCustomers,
+      JsonMapper jsonMapper,
+      EventStoreTransition eventStoreTransition) {
+    return new ReadCutoverEventIssueStore(
+        eventIssueRepository,
+        new ClickHouseEventIssueStore(
+            clickHouseGateway, eventMeters, customerNames, invoicedCustomers, jsonMapper),
         eventStoreTransition::readsFromClickHouse);
   }
 

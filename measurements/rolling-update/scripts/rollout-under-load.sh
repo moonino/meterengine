@@ -19,7 +19,7 @@ source "$REPOSITORY/deploy/kubernetes/scripts/env.sh"
 source "$REPOSITORY/deploy/kubernetes/scripts/argocd-sync.sh"
 # 재는 동안 helm으로 바꾼 값을 Argo CD가 되돌리지 않게 한다. 끝나면 다시 켜서 Git의 내용으로 돌아간다.
 pause_automatic_sync
-DEPLOYED_IMAGE_TAG="$(deployed_image_tag)"
+DEPLOYED_IMAGE_VALUES="$(deployed_image_values)"
 
 # Argo CD는 Git의 정의에 없는 값(교체를 일으키려고 붙인 rolloutId)을 지우지 않는다. 준 값을 걷어 내고 다시 맡긴다.
 restore_git_state() {
@@ -29,7 +29,7 @@ restore_git_state() {
 trap restore_git_state EXIT
 
 helm_upgrade() {
-  helm upgrade meterengine "$REPOSITORY/deploy/kubernetes/chart" -n "$NAMESPACE" --set image.tag="$DEPLOYED_IMAGE_TAG" "$@" >/dev/null
+  helm upgrade meterengine "$REPOSITORY/deploy/kubernetes/chart" -n "$NAMESPACE" --set-string "$DEPLOYED_IMAGE_VALUES" "$@" >/dev/null
 }
 
 wait_for_rollout() {

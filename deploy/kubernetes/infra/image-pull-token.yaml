@@ -1,0 +1,74 @@
+# ECR의 로그인 토큰은 12시간만 쓸 수 있다. 6시간마다 새로 받아 파드가 이미지를 받을 때 쓰는 Secret(ecr-pull)에 넣는다.
+# 접속 정보(image-pull-aws)는 scripts/load-aws-secrets.sh가 넣는다.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: image-pull-token
+  namespace: meterengine
+---
+# ecr-pull 하나만 고칠 수 있다. 만드는 권한은 이름으로 좁힐 수 없어 주지 않고, 빈 Secret은 load-aws-secrets.sh가 만들어 둔다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: image-pull-token
+  namespace: meterengine
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [ecr-pull]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: image-pull-token
+  namespace: meterengine
+subjects:
+  - kind: ServiceAccount
+    name: image-pull-token
+    namespace: meterengine
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: image-pull-token
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: image-pull-token
+  namespace: meterengine
+spec:
+  schedule: "0 */6 * * *"
+  timeZone: Asia/Seoul
+  concurrencyPolicy: Replace
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 4
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: image-pull-token
+          nodeSelector: { meterengine/node: app }
+          containers:
+            - name: refresh
+              image: public.ecr.aws/aws-cli/aws-cli:2.36.28
+              command: ["bash", "-euo", "pipefail", "-c"]
+              args:
+                - |
+                  api=/var/run/secrets/kubernetes.io/serviceaccount
+                  login="$(printf 'AWS:%s' "$(aws ecr get-login-password)" | base64 -w0)"
+                  config="$(printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$login" | base64 -w0)"
+                  printf '{"data":{".dockerconfigjson":"%s"}}' "$config" \
+                    | curl -fsS -o /dev/null -X PATCH --cacert "$api/ca.crt" \
+                      -H "Authorization: Bearer $(cat "$api/token")" \
+                      -H "Content-Type: application/merge-patch+json" --data-binary @- \
+                      "https://kubernetes.default.svc/api/v1/namespaces/meterengine/secrets/ecr-pull"
+                  echo "ecr-pull을 새로 고쳤다"
+              envFrom:
+                - secretRef: { name: image-pull-aws }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 256Mi }

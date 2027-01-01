@@ -88,11 +88,10 @@ measurements/rolling-update/scripts/rollout-under-load.sh <실행 이름> [차�
 backend 배포를 Argo CD에 맡긴 뒤, 실제로 판을 올리는 방법 그대로 쟀다. 배포 구성 저장소([moonino/meterengine-deploy](https://github.com/moonino/meterengine-deploy))의 이미지 태그를 바꿔 push하면 Argo CD가 알아채고 파드를 갈아 끼운다.
 
 ```
-deploy/kubernetes/scripts/build-image.sh <올릴 커밋>
 measurements/rolling-update/scripts/gitops-rollout-under-load.sh <실행 이름> <올릴 커밋>
 ```
 
-- 올릴 커밋의 이미지를 먼저 노드에 싣는다. 이미지 저장소가 없어서다. 없으면 스크립트가 시작하지 않는다.
+- 올릴 커밋의 이미지가 ECR에 있어야 한다. 없으면 스크립트가 시작하지 않는다. 표의 결과는 이미지를 노드에 미리 실어 두던 때에 잰 것이라, 이미지를 내려받는 시간이 들어 있지 않다.
 - 부하를 걸고 20초 뒤에 태그를 바꾼 커밋을 push한다. Argo CD는 3분마다 Git을 보므로, 재는 시간 안에 들어오게 바로 보라고 알린다(`argocd.argoproj.io/refresh`).
 - 배포 구성 저장소는 포크 옆의 `meterengine-deploy` 폴더에 받아 둔다. 다른 곳이면 `DEPLOY_REPOSITORY`로 준다.
 - 실행할 때마다 배포 구성 저장소에 커밋이 하나 생긴다.

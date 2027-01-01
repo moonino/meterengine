@@ -17,6 +17,10 @@ spec:
       restartPolicy: Never
       nodeSelector:
         {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- with $.Values.image.pullSecretName }}
+      imagePullSecrets:
+        - name: {{ . }}
+      {{- end }}
       containers:
         - name: backend
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"

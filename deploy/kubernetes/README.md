@@ -76,7 +76,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | --- | --- |
 | `kind/cluster.yaml` | control-plane의 정의. 입구의 NodePort 30080을 노트북의 28080으로 연다 |
 | `scripts/create-cluster.sh` | 클러스터를 만들고 worker를 역할마다 정한 수와 크기로 자른다. 수와 크기는 이 파일의 상수다 |
-| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse와 날마다 도는 백업, Redis |
+| `infra/` | 네임스페이스, PostgreSQL, Kafka, ClickHouse와 날마다 도는 백업, Redis, ECR의 로그인 토큰을 새로 받는 작업 |
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
@@ -87,8 +87,8 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `chart/` | backend의 헬름 차트. 역할별 Deployment와 Service, HTTPRoute, 이벤트를 옮기는 Job(꺼 둔다) |
 | `scripts/env.sh` | 이 클러스터 전용 접속 파일(`.kubeconfig`)을 가리킨다 |
 | `scripts/up.sh` | 클러스터부터 앱까지 차례로 띄운다 |
-| `scripts/build-image.sh` | 주어진 커밋으로 이미지를 만들어 노드에 싣는다 |
 | `scripts/argocd-sync.sh` | Argo CD의 자동 맞춤을 잠깐 멈추고 다시 켜는 함수. 측정 스크립트가 불러 쓴다 |
+| `scripts/apply-application.sh` | Argo CD에 backend를 맡기고, 이미지를 받을 ECR의 주소를 채운다 |
 | `scripts/load-aws-secrets.sh` | 파라미터 스토어의 키를 클러스터의 Secret에 넣는다 |
 | `scripts/restore-event-check.sh` | S3의 백업을 별도 데이터베이스에 되살려 지금 표와 비교한다 |
 | `scripts/down.sh` | 클러스터를 지운다 |
@@ -160,12 +160,7 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 
 backend는 Argo CD가 올린다. 양식(차트)은 이 저장소의 `transition` 브랜치에서, 값(판과 대수)은 배포 구성 저장소 [moonino/meterengine-deploy](https://github.com/moonino/meterengine-deploy)의 `meterengine/values.yaml`에서 읽는다.
 
-1. 올릴 커밋의 이미지를 만들어 노드에 싣는다. 이미지 저장소가 없어 먼저 실어야 한다.
-2. 배포 구성 저장소에서 `image.tag`를 그 커밋으로 바꿔 커밋하고 push한다.
-
-```
-deploy/kubernetes/scripts/build-image.sh <커밋>
-```
+`transition`에 `backend/`가 바뀐 PR을 머지하면 GitHub Actions([`backend-deploy.yml`](../../.github/workflows/backend-deploy.yml))가 시험하고, 이미지를 ECR에 올리고, 배포 구성 저장소의 `image.tag`를 그 커밋으로 바꾼다. 손으로 할 일은 없다.
 
 - Argo CD는 3분마다 Git을 본다. 기다리지 않으려면 `kubectl -n argocd annotate application meterengine argocd.argoproj.io/refresh=normal --overwrite`로 바로 보게 한다.
 - 파드는 하나씩 바뀐다. 새 파드가 준비된 뒤에 옛 파드가 내려간다(`maxSurge: 1`, `maxUnavailable: 0`).

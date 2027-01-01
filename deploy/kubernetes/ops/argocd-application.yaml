@@ -17,6 +17,12 @@ spec:
         releaseName: meterengine
         valueFiles:
           - $values/meterengine/values.yaml
+        # ACCOUNT_ID는 적용할 때 개인 AWS 계정의 번호로 바꾼다(scripts/apply-application.sh). 공개 저장소라 적지 않는다.
+        parameters:
+          - name: image.repository
+            value: ACCOUNT_ID.dkr.ecr.ap-southeast-2.amazonaws.com/meterengine-backend
+          - name: image.pullSecretName
+            value: ecr-pull
     - repoURL: https://github.com/moonino/meterengine-deploy.git
       targetRevision: main
       ref: values

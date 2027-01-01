@@ -22,7 +22,7 @@ public class EventMeterRepository implements EventMeters {
   public List<EventMeter> findActive(UUID organizationId, YearMonth month) {
     return jdbcTemplate.query(
         """
-        SELECT m.code, m.event_type, m.aggregation, m.target_property
+        SELECT m.code, m.event_type, m.aggregation, m.target_property, m.dimension_properties
         FROM billable_metric m
         WHERE m.organization_id = ? AND m.environment_scope_id = ?
           AND ((m.archived_at IS NULL AND m.active_from <= ?)
@@ -39,7 +39,8 @@ public class EventMeterRepository implements EventMeters {
                 rs.getString("code"),
                 rs.getString("event_type"),
                 rs.getString("aggregation"),
-                rs.getString("target_property")),
+                rs.getString("target_property"),
+                List.of((String[]) rs.getArray("dimension_properties").getArray())),
         organizationId,
         BusinessEnvironmentContext.scopeId(),
         month.toString(),

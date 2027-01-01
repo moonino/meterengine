@@ -1,64 +1,57 @@
 package com.meterengine.event.repository;
 
+import com.meterengine.event.api.UsagePriceDiagnostics.UnpricedGroup;
 import com.meterengine.event.dto.EventIssueResponse;
 import com.meterengine.event.dto.EventIssuesResponse.Summary;
 import com.meterengine.global.security.BusinessEnvironmentContext;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
-import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import tools.jackson.databind.json.JsonMapper;
 
 @Repository
-public class EventIssueRepository {
+public class EventIssueRepository implements EventIssueStore {
   private final JdbcTemplate jdbcTemplate;
+  private final JsonMapper jsonMapper;
 
-  public EventIssueRepository(JdbcTemplate jdbcTemplate) {
+  public EventIssueRepository(JdbcTemplate jdbcTemplate, JsonMapper jsonMapper) {
     this.jdbcTemplate = jdbcTemplate;
+    this.jsonMapper = jsonMapper;
   }
 
-  public record IssuePage(List<EventIssueResponse> issues, Summary summary) {}
-
-  public IssuePage search(
-      UUID organizationId,
-      YearMonth month,
-      OffsetDateTime start,
-      OffsetDateTime cutoff,
-      UUID customerId,
-      String reason,
-      String query,
-      int page,
-      int size,
-      String unpricedJson) {
+  @Override
+  public IssuePage search(IssueQuery query, List<UnpricedGroup> unpricedGroups) {
     List<Object> parameters = new ArrayList<>();
-    parameters.add(organizationId);
+    parameters.add(query.organizationId());
     parameters.add(BusinessEnvironmentContext.scopeId());
-    parameters.add(start);
-    parameters.add(cutoff);
+    parameters.add(query.startAt());
+    parameters.add(query.cutoffAt());
     StringBuilder filters = new StringBuilder();
-    if (customerId != null) {
+    if (query.customerId() != null) {
       filters.append(" AND e.customer_id = ?");
-      parameters.add(customerId);
+      parameters.add(query.customerId());
     }
-    if (query != null && !query.isBlank()) {
+    if (query.hasText()) {
       filters.append(
           " AND (position(lower(?) in lower(e.transaction_id)) > 0 OR position(lower(?) in"
               + " lower(c.name)) > 0 OR position(lower(?) in lower(coalesce(c.external_id, ''))) >"
               + " 0)");
-      parameters.add(query);
-      parameters.add(query);
-      parameters.add(query);
+      parameters.add(query.text());
+      parameters.add(query.text());
+      parameters.add(query.text());
     }
-    parameters.add(organizationId);
+    parameters.add(query.organizationId());
     parameters.add(BusinessEnvironmentContext.scopeId());
-    parameters.add(month.toString());
-    parameters.add(month.toString());
-    parameters.add(month.toString());
-    parameters.add(unpricedJson);
+    parameters.add(query.month().toString());
+    parameters.add(query.month().toString());
+    parameters.add(query.month().toString());
+    parameters.add(unpricedJson(unpricedGroups));
     String eligible =
         "(m.aggregation = 'count' OR (m.aggregation = 'count_distinct' AND"
             + " coalesce(jsonb_typeof(e.properties -> m.target_property), 'null') IN ('number',"
@@ -116,10 +109,10 @@ public class EventIssueRepository {
             + """
             )
             """;
-    String reasonWhere = reason == null ? "" : " WHERE reason = ?";
-    if (reason != null) parameters.add(reason);
-    parameters.add(size);
-    parameters.add(Math.multiplyExact((long) page, size));
+    String reasonWhere = query.reason() == null ? "" : " WHERE reason = ?";
+    if (query.reason() != null) parameters.add(query.reason());
+    parameters.add(query.size());
+    parameters.add(query.skippedRows());
     // 건수 한 행에 페이지를 붙여 selected_events를 한 번만 만들고, 페이지가 비어도 건수를 받는다
     return jdbcTemplate.query(
         cte
@@ -152,6 +145,21 @@ public class EventIssueRepository {
         parameters.toArray());
   }
 
+  private String unpricedJson(List<UnpricedGroup> unpricedGroups) {
+    return jsonMapper.writeValueAsString(
+        unpricedGroups.stream()
+            .map(
+                group ->
+                    Map.of(
+                        "customer_id",
+                        group.customerId().toString(),
+                        "billable_metric_code",
+                        group.billableMetricCode(),
+                        "dimension_values",
+                        group.valueByDimension()))
+            .toList());
+  }
+
   private static String order(String alias) {
     return alias
         + "occurred_at DESC, "
@@ -167,12 +175,12 @@ public class EventIssueRepository {
     String reason = rs.getString("reason");
     String hint =
         switch (reason) {
-          case "unknown_event_type" -> "이벤트 유형에 맞는 과금 미터를 등록하거나 전송 유형을 확인하세요.";
-          case "invalid_target_property" -> "과금 미터의 수량 속성과 전송 값의 형식을 확인하세요";
+          case "unknown_event_type" -> EventIssueHint.unknownEventType();
+          case "invalid_target_property" -> EventIssueHint.invalidTargetProperty();
           default ->
               rs.getBoolean("finalized")
-                  ? "청구서를 발행한 달이라 단가를 등록해도 이 달 청구에는 반영되지 않습니다"
-                  : "고객, 과금 미터와 차원에 적용되는 단가를 등록하세요";
+                  ? EventIssueHint.unpricedUsageAfterInvoice()
+                  : EventIssueHint.unpricedUsage();
         };
     return new EventIssueResponse(
         rs.getString("transaction_id"),

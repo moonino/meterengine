@@ -4,7 +4,7 @@ package com.meterengine.event.api;
 public interface EventStoreTransition {
 
   // 받은 이벤트를 PostgreSQL과 ClickHouse에 함께 쓰는 단계인가.
-  boolean writesToClickHouse();
+  boolean writesToBothStores();
 
   // 응답하지 않는 저장소에서도 같은 조회를 내어 견주는 단계인가.
   boolean shadowsReads();

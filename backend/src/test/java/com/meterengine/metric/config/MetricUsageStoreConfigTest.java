@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -51,9 +52,12 @@ class MetricUsageStoreConfigTest {
       new FixedTransition(true, false, false);
   private static final EventStoreTransition READING_FROM_CLICKHOUSE =
       new FixedTransition(true, true, true);
+  private static final EventStoreTransition CLICKHOUSE_ONLY =
+      new FixedTransition(false, false, true);
 
   private static final YearMonth MONTH = YearMonth.of(2026, 12);
   private static final long COMPARED_WITHIN_MILLISECONDS = 2_000;
+  private static final int NOT_COMPARED_FOR_MILLISECONDS = 500;
   private static final int TWO_WORKERS = 2;
   private static final int ONE_WAITING = 1;
   private static final Duration RECHECK_DELAY = Duration.ofMillis(300);
@@ -112,6 +116,21 @@ class MetricUsageStoreConfigTest {
               verify(billableMetricUsageRepository, timeout(COMPARED_WITHIN_MILLISECONDS))
                   .aggregate(any(), any(), any(), any(), any());
               assertThat(askingPostgres.get()).isNotSameAs(Thread.currentThread());
+            });
+  }
+
+  @Test
+  void 쓰기를_멈춘_단계면_ClickHouse에만_묻는다() {
+    when(clickHouseGateway.query(any(), any(), any())).thenReturn(List.of());
+
+    contextWith(CLICKHOUSE_ONLY)
+        .run(
+            context -> {
+              aggregateWith(context.getBean(MetricUsageStore.class));
+
+              verify(clickHouseGateway).query(any(), any(), any());
+              verify(billableMetricUsageRepository, after(NOT_COMPARED_FOR_MILLISECONDS).never())
+                  .aggregate(any(), any(), any(), any(), any());
             });
   }
 
@@ -279,8 +298,8 @@ class MetricUsageStoreConfigTest {
       AtomicReference<EventStoreTransition> transition) {
     return new EventStoreTransition() {
       @Override
-      public boolean writesToClickHouse() {
-        return transition.get().writesToClickHouse();
+      public boolean writesToBothStores() {
+        return transition.get().writesToBothStores();
       }
 
       @Override
@@ -312,7 +331,7 @@ class MetricUsageStoreConfigTest {
   }
 
   private record FixedTransition(
-      boolean writesToClickHouse, boolean shadowsReads, boolean readsFromClickHouse)
+      boolean writesToBothStores, boolean shadowsReads, boolean readsFromClickHouse)
       implements EventStoreTransition {}
 
   // 컨텍스트가 닫히며 일꾼을 깨우는 인터럽트는 시험이 보는 것이 아니다.

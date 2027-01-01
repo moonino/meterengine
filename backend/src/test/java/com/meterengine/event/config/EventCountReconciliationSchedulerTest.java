@@ -59,6 +59,15 @@ class EventCountReconciliationSchedulerTest {
   }
 
   @Test
+  void PostgreSQL에_쓰기를_멈춘_단계에서는_견주지_않는다() {
+    when(eventStoreStageCache.current()).thenReturn(EventStoreStage.CLICKHOUSE_ONLY);
+
+    scheduler.reconcile();
+
+    verifyNoInteractions(scheduledJobRunService, eventCountReconciliation);
+  }
+
+  @Test
   void 정각_직전에_울려도_그_정각을_슬롯으로_실행기를_거친다() {
     when(eventStoreStageCache.current()).thenReturn(EventStoreStage.DUAL_WRITE);
 

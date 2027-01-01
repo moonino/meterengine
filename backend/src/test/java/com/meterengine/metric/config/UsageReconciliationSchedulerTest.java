@@ -45,8 +45,8 @@ class UsageReconciliationSchedulerTest {
           Clock.fixed(NOW, ZoneOffset.UTC));
 
   @Test
-  void ClickHouse에_쓰지_않는_단계에서는_견주지_않는다() {
-    when(eventStoreTransition.writesToClickHouse()).thenReturn(false);
+  void 두_저장소에_함께_쓰지_않는_단계에서는_견주지_않는다() {
+    when(eventStoreTransition.writesToBothStores()).thenReturn(false);
 
     scheduler.reconcile();
 
@@ -55,7 +55,7 @@ class UsageReconciliationSchedulerTest {
 
   @Test
   void 정각_직전에_울려도_그_정각을_슬롯으로_실행기를_거친다() {
-    when(eventStoreTransition.writesToClickHouse()).thenReturn(true);
+    when(eventStoreTransition.writesToBothStores()).thenReturn(true);
 
     scheduler.reconcile();
 
@@ -103,7 +103,7 @@ class UsageReconciliationSchedulerTest {
 
   // 실행기가 슬롯을 잡았을 때처럼 넘겨받은 작업을 바로 돌려 결과를 꺼낸다.
   private ScheduledJobResult resultOfRun() {
-    when(eventStoreTransition.writesToClickHouse()).thenReturn(true);
+    when(eventStoreTransition.writesToBothStores()).thenReturn(true);
     AtomicReference<ScheduledJobResult> result = new AtomicReference<>();
     doAnswer(
             invocation -> {

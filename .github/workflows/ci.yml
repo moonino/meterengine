@@ -46,10 +46,6 @@ jobs:
             # deploy 시험이 읽는 바깥 파일도 넣는다
             deploy:
               - 'deploy/**'
-              - '.github/workflows/cd-production.yml'
-              - '.github/workflows/cd-staging.yml'
-              - '.github/workflows/deploy.yml'
-              - '.github/workflows/deploy-test-sjpark.yml'
               - 'measurements/*/README.md'
               - 'measurements/*/lib/common.sh'
               - 'measurements/*/sut/scripts/sut-deploy.sh'

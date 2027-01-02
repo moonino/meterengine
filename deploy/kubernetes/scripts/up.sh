@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# kind 클러스터를 만들고 저장소, 입구, 사용량 수집기, 앱을 차례로 띄운다. 이미 있는 것은 두고 빠진 것만 채운다.
+# kind 클러스터와 Argo CD를 띄우고, 나머지(운영 도구, 저장소, 앱)는 Argo CD가 Git을 읽어 올리게 한다. 이미 있는 것은 두고 빠진 것만 채운다.
 set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
 GATEWAY_API_VERSION=v1.7.0
-TRAEFIK_CHART_VERSION=43.3.0
-METRICS_SERVER_CHART_VERSION=3.14.0
 ARGOCD_CHART_VERSION=10.20.13
-PROMETHEUS_STACK_CHART_VERSION=96.9.4
-CLICKHOUSE_OPERATOR_CHART_VERSION=0.28.0
-REDIS_OPERATOR_CHART_VERSION=0.28.1
 CLICKHOUSE_POD=chi-meterengine-events-0-0-0
 WAIT=300s
 
@@ -20,35 +15,26 @@ fi
 kubectl apply -f "$KUBERNETES_HOME/infra/namespace.yaml"
 # 백업과 이미지 받기에 쓰는 AWS 키. deploy/aws/issue-keys.sh로 먼저 만들어 둔다
 "$KUBERNETES_HOME/scripts/load-aws-secrets.sh"
-# infra의 ClickHouseInstallation은 이 운영 도구가 넣는 CRD가 있어야 적용된다
-helm upgrade --install clickhouse-operator altinity-clickhouse-operator --repo https://helm.altinity.com \
-  --version "$CLICKHOUSE_OPERATOR_CHART_VERSION" -n clickhouse-operator --create-namespace \
-  -f "$KUBERNETES_HOME/ops/clickhouse-operator-values.yaml" --wait --timeout "$WAIT"
-# infra의 Redis도 이 운영 도구가 넣는 CRD가 있어야 적용된다
-helm upgrade --install redis-operator redis-operator --repo https://ot-container-kit.github.io/helm-charts \
-  --version "$REDIS_OPERATOR_CHART_VERSION" -n redis-operator --create-namespace \
-  -f "$KUBERNETES_HOME/ops/redis-operator-values.yaml" --wait --timeout "$WAIT"
-kubectl apply -f "$KUBERNETES_HOME/infra/"
+# Traefik 3.8은 Gateway API 1.7 이상의 CRD를 요구한다. Traefik의 CRD 차트는 더 낮은 판을 담고 있어 원본을 쓴다.
+kubectl apply --server-side -f \
+  "https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API_VERSION/standard-install.yaml"
+helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm --version "$ARGOCD_CHART_VERSION" \
+  -n argocd --create-namespace -f "$KUBERNETES_HOME/ops/argocd-values.yaml" --wait --timeout "$WAIT"
+
+# 저장소의 ClickHouse와 Redis는 운영 도구가 넣는 CRD가 있어야 적용된다. 운영 도구를 먼저 올린다.
+kubectl apply -f "$KUBERNETES_HOME/ops/tools-application.yaml"
+kubectl -n argocd wait application/cluster-tools --for=jsonpath='{.status.sync.status}'=Synced --timeout="$WAIT"
+kubectl -n argocd wait application/cluster-tools --for=jsonpath='{.status.health.status}'=Healthy --timeout="$WAIT"
+kubectl apply -f "$KUBERNETES_HOME/ops/storage-application.yaml"
+# 저장소는 자동으로 맞추지 않는다. 화면에서 Sync를 누르는 것과 같은 요청을 한 번 보낸다.
+kubectl -n argocd patch application meterengine-storage --type merge \
+  -p '{"operation":{"sync":{"syncOptions":["ServerSideApply=true"]}}}'
+kubectl -n argocd wait application/meterengine-storage --for=jsonpath='{.status.sync.status}'=Synced --timeout="$WAIT"
 kubectl -n "$NAMESPACE" rollout status statefulset/postgres --timeout="$WAIT"
 kubectl -n "$NAMESPACE" rollout status statefulset/kafka --timeout="$WAIT"
 kubectl -n "$NAMESPACE" wait clickhouseinstallation/meterengine --for=jsonpath='{.status.status}'=Completed --timeout="$WAIT"
 kubectl -n "$NAMESPACE" exec -i "$CLICKHOUSE_POD" -c clickhouse -- clickhouse-client --multiquery \
   < "$KUBERNETES_HOME/../../backend/src/main/resources/clickhouse/event.sql"
-
-# Traefik 3.8은 Gateway API 1.7 이상의 CRD를 요구한다. Traefik의 CRD 차트는 더 낮은 판을 담고 있어 원본을 쓴다.
-kubectl apply --server-side -f \
-  "https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API_VERSION/standard-install.yaml"
-helm upgrade --install traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
-  -n traefik --create-namespace -f "$KUBERNETES_HOME/gateway/traefik-values.yaml" --wait --timeout "$WAIT"
-
-helm upgrade --install metrics-server metrics-server --repo https://kubernetes-sigs.github.io/metrics-server/ \
-  --version "$METRICS_SERVER_CHART_VERSION" -n kube-system \
-  -f "$KUBERNETES_HOME/ops/metrics-server-values.yaml" --wait --timeout "$WAIT"
-helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm --version "$ARGOCD_CHART_VERSION" \
-  -n argocd --create-namespace -f "$KUBERNETES_HOME/ops/argocd-values.yaml" --wait --timeout "$WAIT"
-helm upgrade --install prometheus kube-prometheus-stack --repo https://prometheus-community.github.io/helm-charts \
-  --version "$PROMETHEUS_STACK_CHART_VERSION" -n monitoring --create-namespace \
-  -f "$KUBERNETES_HOME/ops/prometheus-values.yaml" --wait --timeout "$WAIT"
 
 # 첫 토큰은 예약된 때를 기다리지 않고 바로 받는다. 없으면 backend의 이미지를 받지 못한다.
 token_job="image-pull-token-$(date +%s)"

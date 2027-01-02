@@ -25,7 +25,7 @@
 | redis | Redis | 1 | 메모리 256Mi | Redis 8.12.2 한 대, 볼륨 2Gi. consumer가 저장한 번호를 1시간 동안 여기에 기억해 두고, 같은 번호가 다시 오면 저장 전에 가려낸다 |
 | traefik | Deployment | 1 | 차트 기본값 | 입구. Gateway API의 규칙을 읽는다 |
 | metrics-server | Deployment | 1 | 메모리 128Mi | 노드와 파드의 CPU, 메모리 사용량을 걷는다. ops 노드에 뜬다 |
-| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 768Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. backend(api, ingest, consumer)를 맡는다. ops 노드에 뜬다 |
+| argocd | 차트 | 컨트롤러, 저장소 서버, 화면 서버, Redis 하나씩 | 메모리 합 1,472Mi | Git의 배포 구성을 보고 클러스터를 맞춘다. 저장소와 운영 도구와 backend를 맡는다. ops 노드에 뜬다 |
 | prometheus | 차트 | Prometheus, Grafana, 오퍼레이터, kube-state-metrics 하나씩. node-exporter는 노드마다 | 메모리 합 1,376Mi | 노드와 파드의 지표를 이틀 치 쌓아 두고 그래프로 본다. node-exporter 말고는 ops 노드에 뜬다 |
 | clickhouse-operator | 차트 | 1 | 메모리 128Mi | `ClickHouseInstallation`을 보고 ClickHouse의 StatefulSet, Service, 설정을 만든다(Altinity). ops 노드에 뜬다 |
 | redis-operator | 차트 | 1 | 메모리 128Mi | `Redis`를 보고 Redis의 StatefulSet, Service, 볼륨을 만든다(OT-CONTAINER-KIT). ops 노드에 뜬다 |
@@ -80,6 +80,8 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 | `gateway/traefik-values.yaml` | Traefik 차트에 주는 값 |
 | `ops/metrics-server-values.yaml` | metrics-server 차트에 주는 값 |
 | `ops/argocd-values.yaml` | Argo CD 차트에 주는 값 |
+| `ops/storage-application.yaml` | Argo CD에게 저장소(`infra/`)를 맡기는 정의 |
+| `ops/tools-application.yaml` | Argo CD에게 운영 도구를 맡기는 정의. 차트의 판이 여기에 있다 |
 | `ops/argocd-application.yaml` | Argo CD에게 backend를 맡기는 정의. 차트는 이 저장소에서, 값은 배포 구성 저장소에서 읽게 한다 |
 | `ops/prometheus-values.yaml` | kube-prometheus-stack 차트에 주는 값 |
 | `ops/clickhouse-operator-values.yaml` | Altinity clickhouse-operator 차트에 주는 값 |
@@ -97,7 +99,7 @@ worker 여덟 대를 역할마다 다른 크기의 서버처럼 자른다. 크�
 
 - Docker(메모리 24GB), kind, kubectl, helm.
 - Docker의 CPU나 메모리를 바꾸면 클러스터를 지우고 다시 만든다. 파드 몫은 만들 때의 Docker 크기로 계산한다.
-- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack, clickhouse-operator, redis-operator 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`에 고정돼 있다. backend의 판은 배포 구성 저장소의 값 파일에서 읽는다.
+- 처음 띄울 때 Gateway API의 CRD와 Traefik, metrics-server, Argo CD, kube-prometheus-stack, clickhouse-operator, redis-operator 차트를 인터넷에서 받는다. 판은 `scripts/up.sh`(Gateway API, Argo CD)와 `ops/tools-application.yaml`(나머지)에 고정돼 있다. backend의 판은 배포 구성 저장소의 값 파일에서 읽는다.
 
 ## 띄우기
 
@@ -139,7 +141,7 @@ kubectl -n monitoring get secret prometheus-grafana -o jsonpath='{.data.admin-pa
 - `http://localhost:13000`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 차트가 넣어 주는 대시보드(노드, 파드, 네임스페이스별 사용량)가 있다.
 - Prometheus는 15초마다 걷고 이틀 치를 둔다. 걷는 것은 노드(node-exporter), 파드(kubelet), 쿠버네티스 객체의 상태(kube-state-metrics)다.
 - 끈 것: Alertmanager(알림을 받을 곳이 없다), API 서버와 컨트롤 플레인 구성 요소의 지표.
-- ops 노드는 메모리 요청 합이 파드 몫의 75%다(2,706Mi. Redis 운영 도구를 올리기 전에는 2,578Mi로 71%였다). 처음에는 3GB로 잘라 95%였고 Grafana가 384Mi 한도에서 메모리 부족으로 다섯 번 죽어, 본뜬 인스턴스의 크기인 4GB로 키우고 Grafana의 한도를 512Mi로 올렸다. 아래 그림은 키우기 전의 값이다.
+- ops 노드는 메모리 요청 합이 파드 몫의 95%다(3,410Mi). Argo CD에 저장소와 운영 도구까지 맡기며 75%(2,706Mi)에서 늘었다. 도구를 더 올릴 자리는 없다. 처음에는 3GB로 잘라 95%였고 Grafana가 384Mi 한도에서 메모리 부족으로 다섯 번 죽어, 본뜬 인스턴스의 크기인 4GB로 키우고 Grafana의 한도를 512Mi로 올렸다. 아래 그림은 키우기 전의 값이다.
 
 ![ops 노드의 도구별 메모리와 한도](../../docs/transition/2026-12-23/figures/day4-ops-memory.png)
 
@@ -153,8 +155,19 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 ```
 
 - `http://localhost:18081`에 `admin`과 위 명령이 내는 비밀번호로 들어간다. 비밀번호는 설치할 때 클러스터 안에서 만들어진 값이다.
-- Argo CD가 맡은 것은 backend 하나다(`meterengine`). 저장소와 운영 도구는 `scripts/up.sh`가 올린다.
-- 지금 상태는 화면 없이도 본다: `kubectl -n argocd get application meterengine`. `Synced`는 클러스터가 Git과 같다는 뜻이고 `Healthy`는 파드가 모두 준비됐다는 뜻이다.
+- 맡긴 것은 셋이다. 셋으로 나눈 것은 맞추는 방식이 달라야 하기 때문이다.
+
+| Application | 맡은 것 | Git이 바뀌면 | Git에서 빠지면 |
+| --- | --- | --- | --- |
+| `meterengine` | api, ingest, consumer | 바로 맞춘다 | 지운다 |
+| `meterengine-storage` | PostgreSQL, Kafka, ClickHouse, Redis, 백업과 이미지 토큰의 예약 작업 | 차이만 보여 준다. 사람이 Sync를 누른다 | 두고 알린다 |
+| `cluster-tools` | Traefik, metrics-server, Prometheus와 Grafana, 두 운영 도구(ClickHouse, Redis) | 바로 맞춘다 | 두고 알린다 |
+
+- Argo CD 자신과 네임스페이스, Gateway API의 CRD는 맡기지 않는다. `scripts/up.sh`가 올린다.
+- 운영 도구를 `helm upgrade`로 직접 바꾸지 않는다. Argo CD가 Git의 내용으로 되돌린다. `helm list`에 남은 기록은 맡기기 전의 것이다.
+- Redis는 맡길 때 한 번 다시 떴다. Argo CD가 붙인 표시를 Redis의 운영 도구가 파드까지 옮긴다. 나머지 저장소와 도구는 그대로였다.
+- 저장소를 Sync할 때 Prune을 켜지 않는다. 켜면 Git에서 빠진 저장소를 지운다.
+- 지금 상태는 화면 없이도 본다: `kubectl -n argocd get applications`. `Synced`는 클러스터가 Git과 같다는 뜻이고 `Healthy`는 파드가 모두 준비됐다는 뜻이다.
 
 ## 새 판 올리기
 
@@ -269,5 +282,5 @@ deploy/kubernetes/scripts/down.sh
 
 - backend가 ClickHouse에서 읽는 것, ClickHouse의 지표를 Prometheus로 걷는 것.
 - Redis의 이중화.
-- 저장소와 운영 도구를 Argo CD에 맡기는 것, 이미지 저장소, 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
+- 파드 자동 확장, TLS, backend가 내는 지표를 Prometheus로 걷는 것, 알림.
 - 테스트 키의 분당 한도는 파드마다 따로 센다. 파드가 둘이면 한도가 사실상 두 배가 된다.

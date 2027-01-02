@@ -1,0 +1,71 @@
+# Argo CD가 운영 도구 다섯을 맡는다. 차트는 만든 곳에서, 값은 이 저장소에서 읽는다. 차트의 판은 여기에만 적는다.
+# Argo CD 자신은 넣지 않는다. 잘못 바꿔 멈추면 스스로 고치지 못한다.
+# Git에서 빠져도 지우지 않는다(prune 없음). 도구의 CRD가 지워지면 그 CRD로 만든 저장소까지 지워진다.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-tools
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  sources:
+    - repoURL: https://github.com/moonino/meterengine.git
+      targetRevision: transition
+      ref: values
+    - repoURL: https://helm.altinity.com
+      chart: altinity-clickhouse-operator
+      targetRevision: 0.28.0
+      helm:
+        releaseName: clickhouse-operator
+        namespace: clickhouse-operator
+        valueFiles: [$values/deploy/kubernetes/ops/clickhouse-operator-values.yaml]
+    - repoURL: https://ot-container-kit.github.io/helm-charts
+      chart: redis-operator
+      targetRevision: 0.28.1
+      helm:
+        releaseName: redis-operator
+        namespace: redis-operator
+        valueFiles: [$values/deploy/kubernetes/ops/redis-operator-values.yaml]
+    - repoURL: https://traefik.github.io/charts
+      chart: traefik
+      targetRevision: 43.3.0
+      helm:
+        releaseName: traefik
+        namespace: traefik
+        valueFiles: [$values/deploy/kubernetes/gateway/traefik-values.yaml]
+    - repoURL: https://kubernetes-sigs.github.io/metrics-server/
+      chart: metrics-server
+      targetRevision: 3.14.0
+      helm:
+        releaseName: metrics-server
+        namespace: kube-system
+        valueFiles: [$values/deploy/kubernetes/ops/metrics-server-values.yaml]
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.9.4
+      helm:
+        releaseName: prometheus
+        namespace: monitoring
+        valueFiles: [$values/deploy/kubernetes/ops/prometheus-values.yaml]
+  # Grafana의 차트는 그릴 때마다 관리자 비밀번호를 새로 만든다. 처음 만든 것을 그대로 둔다.
+  ignoreDifferences:
+    - kind: Secret
+      name: prometheus-grafana
+      namespace: monitoring
+      jsonPointers: [/data/admin-password]
+    - group: apps
+      kind: Deployment
+      name: prometheus-grafana
+      namespace: monitoring
+      jsonPointers: [/spec/template/metadata/annotations/checksum~1secret]
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # 프로메테우스의 CRD는 커서 클라이언트 적용의 주석 한도(256KiB)를 넘는다
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true

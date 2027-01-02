@@ -1,0 +1,22 @@
+# Argo CD가 저장소(PostgreSQL, Kafka, ClickHouse, Redis)와 그에 딸린 예약 작업을 맡는다.
+# 자동으로 맞추지 않는다(automated 없음). 저장소가 다시 뜨면 서비스가 끊기므로 차이를 사람이 보고 Sync를 누른다.
+# Application을 지워도 저장소는 남는다(finalizer를 두지 않는다).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: meterengine-storage
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: meterengine
+  source:
+    repoURL: https://github.com/moonino/meterengine.git
+    targetRevision: transition
+    path: deploy/kubernetes/infra
+    directory:
+      # 네임스페이스를 지우면 그 안의 데이터가 모두 사라진다. 클러스터를 만들 때 한 번만 넣고 맡기지 않는다.
+      exclude: namespace.yaml
+  syncPolicy:
+    syncOptions: [ServerSideApply=true]

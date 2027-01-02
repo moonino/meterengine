@@ -1,0 +1,53 @@
+# 복구 시험만 쓰는 backend 한 대. 데이터베이스, 토픽, 컨슈머 그룹, Redis 번호를 모두 따로 써서 도는 앱과 섞이지 않는다.
+# 이름표를 앱과 다르게 두어 Service가 실제 요청을 여기로 보내지 않는다. IMAGE는 drill.sh가 지금 도는 이미지로 바꾼다.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recovery-drill
+  namespace: meterengine
+  labels: { app.kubernetes.io/name: recovery-drill }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: recovery-drill }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: recovery-drill }
+    spec:
+      nodeSelector: { meterengine/node: app }
+      imagePullSecrets: [{ name: ecr-pull }]
+      containers:
+        - name: backend
+          image: IMAGE
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            # 환경 변수보다 먼저 읽힌다. 토픽이나 그룹의 이름이 기본값으로 남으면 도는 앱의 이벤트를 가로챈다.
+            - name: SPRING_APPLICATION_JSON
+              value: >-
+                {"meterengine.event.kafka.topic": "recovery-drill.ingest",
+                 "meterengine.event.kafka.dead-letter-topic": "recovery-drill.dlq",
+                 "spring.kafka.consumer.group-id": "recovery-drill"}
+            - { name: METERENGINE_ROLE, value: all }
+            - { name: SPRING_PROFILES_ACTIVE, value: local }
+            - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/recovery_drill" }
+            - { name: SPRING_DATASOURCE_USERNAME, valueFrom: { secretKeyRef: { name: postgres, key: username } } }
+            - { name: SPRING_DATASOURCE_PASSWORD, valueFrom: { secretKeyRef: { name: postgres, key: password } } }
+            - { name: CLICKHOUSE_URL, value: "http://clickhouse:8123" }
+            - { name: CLICKHOUSE_DATABASE, value: recovery_drill }
+            - { name: CLICKHOUSE_USERNAME, valueFrom: { secretKeyRef: { name: clickhouse, key: username } } }
+            - { name: CLICKHOUSE_PASSWORD, valueFrom: { secretKeyRef: { name: clickhouse, key: password } } }
+            - { name: REDIS_URL, value: "redis://redis:6379/1" }
+            - { name: EVENT_DUPLICATE_WINDOW_SIZE, value: 1h }
+            - { name: EVENT_WRITE_PATH, value: kafka }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: KAFKA_CREATE_TOPICS, value: "true" }
+            - { name: METERENGINE_EVENT_KAFKA_REPLICAS, value: "3" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:+UseG1GC -XX:MaxRAMPercentage=50" }
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { cpu: "2", memory: 768Mi }

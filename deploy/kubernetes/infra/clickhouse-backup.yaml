@@ -27,7 +27,8 @@ spec:
               command: ["bash", "-euo", "pipefail", "-c"]
               args:
                 - |
-                  name="event-$(date -u +%Y%m%dT%H%M%SZ)"
+                  # 같은 초에 시작한 백업끼리 이름이 겹치면 늦은 쪽이 실패한다. 파드 이름의 끝을 붙여 가른다.
+                  name="event-$(date -u +%Y%m%dT%H%M%SZ)-${HOSTNAME##*-}"
                   # clickhouse-client는 실패하면 쿼리를 키까지 로그에 찍는다. HTTP의 오류에는 쿼리가 들어 있지 않다.
                   query="$(mktemp)"
                   cat > "$query" <<SQL

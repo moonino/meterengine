@@ -162,7 +162,7 @@ backend는 Argo CD가 올린다. 양식(차트)은 이 저장소의 `transition`
 
 `transition`에 `backend/`가 바뀐 PR을 머지하면 GitHub Actions([`backend-deploy.yml`](../../.github/workflows/backend-deploy.yml))가 시험하고, 이미지를 ECR에 올리고, 배포 구성 저장소의 `image.tag`를 그 커밋으로 바꾼다. 손으로 할 일은 없다.
 
-- Argo CD는 3분마다 Git을 본다. 기다리지 않으려면 `kubectl -n argocd annotate application meterengine argocd.argoproj.io/refresh=normal --overwrite`로 바로 보게 한다.
+- Argo CD는 2~3분마다 Git을 본다. 기다리지 않으려면 `kubectl -n argocd annotate application meterengine argocd.argoproj.io/refresh=normal --overwrite`로 바로 보게 한다.
 - 파드는 하나씩 바뀐다. 새 파드가 준비된 뒤에 옛 파드가 내려간다(`maxSurge: 1`, `maxUnavailable: 0`).
 - 되돌릴 때는 배포 구성 저장소의 커밋을 되돌려(`git revert`) push한다.
 - 클러스터를 직접 바꾸면 Argo CD가 Git의 내용으로 되돌린다(`selfHeal`). `kubectl scale`로 api를 3대로 늘렸더니 몇 초 뒤 2대로 돌아왔다. 대수를 바꾸려면 배포 구성 저장소의 값을 바꾼다.
@@ -228,7 +228,7 @@ measurements/dual-write/scripts/compare-stores.sh 2026-01-01T00:00:00+09:00 2027
 
 ## ClickHouse 백업과 복구
 
-날마다 새벽 4시(한국 시각)에 이벤트 표 전체를 S3에 백업한다(`infra/clickhouse-backup.yaml`). 하나하나가 전체 백업이라 백업 하나만 있으면 복구할 수 있다. 7일이 지난 백업은 S3가 지운다. 노트북이 잠들어 있으면 깨어난 뒤에 돈다.
+날마다 새벽 4시(한국 시각)에 이벤트 표 전체를 S3에 백업한다(`infra/clickhouse-backup.yaml`). 하나하나가 전체 백업이라 백업 하나만 있으면 복구할 수 있다. 7일이 지난 백업은 S3가 지운다. 노트북이 잠들면 잔 시간만큼 늦게 돈다.
 
 버킷과 키는 [`deploy/aws`](../aws/README.md)에서 먼저 만든다. 클러스터를 다시 만들면 `scripts/load-aws-secrets.sh`가 같은 키를 다시 넣는다. 새로 만든 키는 몇 초 지나야 쓸 수 있다.
 
@@ -242,7 +242,20 @@ deploy/kubernetes/scripts/restore-event-check.sh <로그에 나온 백업 이름
 
 - 비교가 끝나도 되살린 데이터베이스 `restore_check`는 남는다. 다 봤으면 `DROP DATABASE restore_check`로 지운다.
 - 2027-01-01에 1,584,228건을 백업하고 되살려 건수와 내용이 같은 것을 확인했다. 백업 하나는 약 59MiB이고, 백업은 몇 초, 되살려 비교하는 데는 23초 걸렸다.
-- **실제로 표를 잃었을 때의 복구는 아직 시험하지 않았다.** 백업 뒤에 받은 이벤트는 Kafka(7일 보관)를 다시 읽어 채운다. 그 전에 Redis의 중복 확인 창을 비워야 한다. 비우지 않으면 최근 1시간의 이벤트를 이미 저장한 것으로 알고 버린다.
+
+### 표를 잃었을 때
+
+백업에는 백업한 때까지의 이벤트만 있다. 그 뒤의 이벤트는 Kafka(7일 보관)를 다시 읽어 채운다. 표가 없는 동안에도 수집은 계속 받고, 컨슈머는 저장에 실패한 자리에서 기다린다.
+
+1. Argo CD의 자동 맞춤을 멈춘다(`scripts/argocd-sync.sh`). 멈추지 않으면 다음 단계에서 끈 컨슈머를 Argo CD가 다시 켠다.
+2. 컨슈머를 0개로 줄이고 파드가 사라질 때까지 기다린다. 켜 두면 복사가 끝나기 전에 새 이벤트를 넣는다.
+3. 가장 최근 백업을 `RESTORE TABLE default.event FROM S3(...)`로 되살린다.
+4. 컨슈머 그룹 `event-ingest`가 읽을 위치를 백업을 시작한 때보다 조금 앞으로 되돌린다(`kafka-consumer-groups.sh --reset-offsets --to-datetime`). 이미 읽었다고 표시한 이벤트는 되돌리지 않으면 건너뛴다. 겹쳐 읽은 이벤트는 컨슈머가 거른다.
+5. Redis를 비운다. 비우지 않으면 최근 1시간의 이벤트를 이미 저장한 것으로 알고 버린다.
+6. 백업한 뒤에 보관한 고객을 복원한다. 복원하지 않으면 보관하기 전에 받은 이벤트까지 거절한다.
+7. 컨슈머를 다시 켠다. 밀린 것이 0이 되면 6에서 복원한 고객을 다시 보관하고 자동 맞춤을 켠다.
+
+이 순서는 시험용 환경에서 확인했다([`measurements/recovery-drill`](../../measurements/recovery-drill/README.md)). 1은 시험용 환경에 Argo CD가 없어 확인하지 않았고, 도는 표로는 해 보지 않았다.
 
 ## 지우기
 

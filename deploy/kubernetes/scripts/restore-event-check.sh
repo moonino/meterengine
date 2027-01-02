@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # S3의 백업 하나를 별도 데이터베이스(restore_check)에 되살리고, 백업한 때까지의 이벤트가 지금 표와 같은지 비교한다.
-# 쓰는 표는 건드리지 않는다. 쓰기: restore-event-check.sh <백업 이름, 예: event-20270101T040000Z>
+# 쓰는 표는 건드리지 않는다. 쓰기: restore-event-check.sh <백업 이름, 예: event-20270101T040000Z-x7k2p>
 set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
